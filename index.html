@@ -147,6 +147,8 @@ button { cursor: pointer; }
 .caja textarea { min-height: 88px; resize: vertical; }
 .ayuda { font-size: 15px; color: var(--muted); margin: 0; }
 .especial { display: flex; justify-content: space-between; gap: 10px; align-items: center; border-top: 1px dashed var(--line); padding-top: 8px; }
+.btn.peligro { background: var(--rojo); border-color: var(--rojo); color: var(--surface); }
+.zona-peligro { border-top: 2px dashed var(--line); margin-top: 12px; padding-top: 20px; display: flex; flex-direction: column; gap: 6px; }
 .especial button { min-height: 44px; border-radius: 10px; border: 2px solid var(--line); background: var(--surface); padding: 0 12px; font-weight: 700; }
 
 .pie { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; background: var(--surface); border-top: 1px solid var(--line); padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); padding-top: 10px; }
@@ -599,6 +601,10 @@ function pintarLista() {
       <textarea id="obs" placeholder="Ej.: esta vez no hace falta lavandina">${esc(E.obs)}</textarea>
     </div>
     <div class="caja" id="cajaEsp"></div>
+    <div class="zona-peligro" id="zonaBlanquear" hidden>
+      <button class="btn peligro grande ancho" type="button" data-acc="blanquear">✕ Blanquear pedido</button>
+      <p class="ayuda">Pone en cero todos los artículos cargados. Pide confirmación antes de borrar.</p>
+    </div>
   </div>
   <div class="pie"><div class="wrap col"><button class="btn lleno grande ancho" type="button" data-acc="resumen" id="btnResumen"></button></div></div>`;
   pintarChips(); pintarTarjetas(); pintarEspeciales(); pintarPie(); pintarSync();
@@ -610,6 +616,7 @@ function pintarPie() {
   const n = cargados().length;
   const b = document.getElementById("btnResumen"); if (!b) return;
   b.textContent = n ? `Ver resumen y confirmar (${n})` : "Ver resumen y confirmar";
+  const z = document.getElementById("zonaBlanquear"); if (z) z.hidden = !n;
 }
 function pintarChips() {
   const n = cargados().length;
@@ -739,6 +746,12 @@ document.addEventListener("click", ev => {
       else repetir();
       break;
     case "repetirOk": cerrarModal(); repetir(); break;
+    case "blanquear": {
+      const n = cargados().length; if (!n) return;
+      abrirModal(`<h2>¿Blanquear el pedido?</h2><p>Se ponen en <b>cero los ${n} ${n === 1 ? "artículo cargado" : "artículos cargados"}</b>. No se puede deshacer.</p><p class="ayuda">Las observaciones y lo pedido fuera de la lista no se borran.</p><button class="btn sec grande ancho" type="button" data-acc="cerrar">No, dejar como está</button><button class="btn peligro ancho" type="button" data-acc="blanquearOk">Sí, blanquear</button>`);
+      break;
+    }
+    case "blanquearOk": E.cant = {}; guardar(); cerrarModal(); if (ui.cat === "Lo que ya cargué") ui.cat = "Todas"; pintarLista(); window.scrollTo(0, 0); toast("Pedido blanqueado: todos los artículos quedaron en cero."); break;
     case "cerrar": cerrarModal(); break;
     case "resumen": ui.pantalla = "resumen"; window.scrollTo(0, 0); pintarEncargado(); break;
     case "volver": ui.pantalla = "lista"; window.scrollTo(0, 0); pintarEncargado(); break;
