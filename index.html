@@ -603,7 +603,7 @@ function pintarLista() {
     <div class="caja" id="cajaEsp"></div>
     <div class="zona-peligro" id="zonaBlanquear" hidden>
       <button class="btn peligro grande ancho" type="button" data-acc="blanquear">✕ Blanquear pedido</button>
-      <p class="ayuda">Pone en cero todos los artículos cargados. Pide confirmación antes de borrar.</p>
+      <p class="ayuda">Pone en cero todos los artículos cargados y borra lo pedido fuera de la lista. Pide confirmación antes de borrar.</p>
     </div>
   </div>
   <div class="pie"><div class="wrap col"><button class="btn lleno grande ancho" type="button" data-acc="resumen" id="btnResumen"></button></div></div>`;
@@ -616,7 +616,7 @@ function pintarPie() {
   const n = cargados().length;
   const b = document.getElementById("btnResumen"); if (!b) return;
   b.textContent = n ? `Ver resumen y confirmar (${n})` : "Ver resumen y confirmar";
-  const z = document.getElementById("zonaBlanquear"); if (z) z.hidden = !n;
+  pintarBlanquear();
 }
 function pintarChips() {
   const n = cargados().length;
@@ -668,6 +668,7 @@ function fijar(key, val) {
 }
 const pasoDe = o => /Gramo/.test(o.unidad) && !o.envase ? 100 : 1; // [PENDIENTE] paso de 100 g para la cera en pasta y el polvo limpiador
 
+function pintarBlanquear() { const z = document.getElementById("zonaBlanquear"); if (z) z.hidden = !(cargados().length + E.especiales.length); }
 function pintarEspeciales() {
   const c = document.getElementById("cajaEsp"); if (!c) return;
   const lista = E.especiales.map((s, i) => `<div class="especial"><div><b>${esc(s.nombre)}</b> · <span class="num">${fmt.format(s.cantidad)}</span><div class="ayuda">${esc(s.motivo)} · Lo revisa la oficina</div></div><button type="button" data-quitar="${i}">Quitar</button></div>`).join("");
@@ -680,6 +681,7 @@ function pintarEspeciales() {
     <button class="btn lleno ancho" type="button" data-acc="espOk">Agregar al pedido</button>
     <button class="btn sec ancho" type="button" data-acc="espNo">Cancelar</button>${lista}`
   : `${lista}<button class="btn sec ancho" type="button" data-acc="espAbrir">＋ Pedir algo que no está en la lista</button>`;
+  pintarBlanquear();
 }
 
 function listaResumen(ro) {
@@ -747,11 +749,12 @@ document.addEventListener("click", ev => {
       break;
     case "repetirOk": cerrarModal(); repetir(); break;
     case "blanquear": {
-      const n = cargados().length; if (!n) return;
-      abrirModal(`<h2>¿Blanquear el pedido?</h2><p>Se ponen en <b>cero los ${n} ${n === 1 ? "artículo cargado" : "artículos cargados"}</b>. No se puede deshacer.</p><p class="ayuda">Las observaciones y lo pedido fuera de la lista no se borran.</p><button class="btn sec grande ancho" type="button" data-acc="cerrar">No, dejar como está</button><button class="btn peligro ancho" type="button" data-acc="blanquearOk">Sí, blanquear</button>`);
+      const n = cargados().length, ne = E.especiales.length; if (!n && !ne) return;
+      const partes = [n ? `se ponen en <b>cero ${n === 1 ? "el artículo cargado" : "los " + n + " artículos cargados"}</b>` : "", ne ? `se <b>borra${ne === 1 ? " el pedido" : "n los " + ne + " pedidos"} fuera de la lista</b>` : ""].filter(Boolean).join(" y ");
+      abrirModal(`<h2>¿Blanquear el pedido?</h2><p>${partes[0].toUpperCase() + partes.slice(1)}. No se puede deshacer.</p><p class="ayuda">Las observaciones no se borran.</p><button class="btn sec grande ancho" type="button" data-acc="cerrar">No, dejar como está</button><button class="btn peligro ancho" type="button" data-acc="blanquearOk">Sí, blanquear</button>`);
       break;
     }
-    case "blanquearOk": E.cant = {}; guardar(); cerrarModal(); if (ui.cat === "Lo que ya cargué") ui.cat = "Todas"; pintarLista(); window.scrollTo(0, 0); toast("Pedido blanqueado: todos los artículos quedaron en cero."); break;
+    case "blanquearOk": E.cant = {}; E.especiales = []; ui.formEsp = false; guardar(); cerrarModal(); if (ui.cat === "Lo que ya cargué") ui.cat = "Todas"; pintarLista(); window.scrollTo(0, 0); toast("Pedido blanqueado: todo quedó en cero."); break;
     case "cerrar": cerrarModal(); break;
     case "resumen": ui.pantalla = "resumen"; window.scrollTo(0, 0); pintarEncargado(); break;
     case "volver": ui.pantalla = "lista"; window.scrollTo(0, 0); pintarEncargado(); break;
