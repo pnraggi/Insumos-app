@@ -1,6 +1,6 @@
 // Service worker: guarda la app para que abra sin conexión.
 // Al cambiar cualquier archivo, subir el número de VERSION para que los teléfonos tomen la nueva versión.
-const VERSION = "insumos-v3";
+const VERSION = "insumos-v4";
 const ARCHIVOS = ["./", "index.html", "datos.js", "vendor/jszip.min.js", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png"];
 

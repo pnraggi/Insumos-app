@@ -83,7 +83,11 @@ button { cursor: pointer; }
 .demo nav { display: flex; gap: 4px; flex-wrap: wrap; margin-left: auto; }
 .demo a, .demo button { color: var(--demo-ink); background: transparent; border: 1px solid rgba(255,255,255,.45); border-radius: 999px; padding: 4px 12px; text-decoration: none; font-size: 14px; }
 .demo a[aria-current="page"] { background: var(--demo-ink); color: var(--demo-bg); }
-.solo-enc .demo nav, .solo-enc #btnReiniciar { display: none; }
+/* Encargados (y la pantalla de ingreso) no ven el menú de la administración */
+.sin-menu .demo { display: none; }
+.sin-menu body::before { background: var(--surface); }
+.demo .salir-adm { font-weight: 700; }
+.login .cambio { background: none; border: 0; color: var(--muted); text-decoration: underline; font-size: 16px; min-height: 44px; padding: 0; align-self: center; }
 
 /* Encabezado del encargado */
 .cab { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--surface); border-bottom: 1px solid var(--line); }
@@ -325,7 +329,7 @@ tr.apagada td { opacity: .55; }
   <strong>PROTOTIPO · DATOS DE EJEMPLO</strong>
   <span>Fecha simulada: 15/12/2026</span>
   <nav aria-label="Pantallas del prototipo">
-    <a href="#pedido" data-v="pedido">Pedido del encargado</a>
+    <a href="#pedido" data-v="pedido">Vista del encargado</a>
     <a href="#tablero" data-v="tablero">Tablero de la oficina</a>
     <a href="#consolidado" data-v="consolidado">Consolidado</a>
     <a href="#historico" data-v="historico">Histórico por consorcio</a>
@@ -333,6 +337,7 @@ tr.apagada td { opacity: .55; }
     <a href="#catalogo" data-v="catalogo">Base de datos</a>
   </nav>
   <button id="btnReiniciar" type="button">Reiniciar prueba</button>
+  <button class="salir-adm" type="button" data-acc="salir">Salir</button>
 </div></div>
 
 <main id="app"></main>
@@ -536,10 +541,23 @@ let ui = { pantalla: "lista", busca: "", cat: "Todas", formEsp: false };
 
 // ---------- Vistas ----------
 const app = document.getElementById("app");
+// Sesión: quién usa la app en este teléfono o computadora. Encargado: solo su pedido, sin menú. Administración: menú con todas las pantallas.
+const CLAVE_SESION = "insumos-sesion-v1";
+let SESION = null;
+try { const g = JSON.parse(localStorage.getItem(CLAVE_SESION)); if (g && (g.rol === "encargado" || g.rol === "admin")) SESION = g; } catch (e) {}
+function fijarSesion(s) { SESION = s; try { s ? localStorage.setItem(CLAVE_SESION, JSON.stringify(s)) : localStorage.removeItem(CLAVE_SESION); } catch (e) {} }
+const PANTALLAS_ADM = ["tablero", "consolidado", "historico", "cotizaciones", "catalogo", "pedido"];
 function vista() {
-  const h = (location.hash || "").slice(1);
-  document.documentElement.classList.toggle("solo-enc", h === "encargado");
-  document.querySelectorAll(".demo nav a").forEach(a => a.setAttribute("aria-current", a.dataset.v === (h === "encargado" ? "pedido" : h || "pedido") ? "page" : "false"));
+  let h = (location.hash || "").slice(1);
+  const adm = SESION && SESION.rol === "admin";
+  document.documentElement.classList.toggle("sin-menu", !adm);
+  if (!SESION) return pintarLogin();
+  if (!adm) { // el encargado solo tiene su pedido: cualquier otra dirección vuelve al pedido
+    if (h) history.replaceState(null, "", location.pathname + location.search);
+    return pintarEncargado();
+  }
+  if (!PANTALLAS_ADM.includes(h)) { h = "tablero"; history.replaceState(null, "", "#tablero"); }
+  document.querySelectorAll(".demo nav a").forEach(a => a.setAttribute("aria-current", a.dataset.v === h ? "page" : "false"));
   if (h === "tablero") return pintarTablero();
   if (h === "consolidado") return pintarConsolidado();
   if (h === "historico") return pintarHistorico();
@@ -572,7 +590,6 @@ window.addEventListener("online", pintarSync); window.addEventListener("offline"
 function cargados() { return OPCIONES.filter(o => (E.cant[o.key] || 0) > 0); }
 
 function pintarEncargado() {
-  if (E.salio) return pintarLogin();
   if (E.confirmado) return pintarConfirmado();
   if (ui.pantalla === "resumen") return pintarResumen();
   pintarLista();
@@ -718,7 +735,15 @@ function pintarConfirmado() {
 }
 function pintarLogin() {
   app.className = "";
-  app.innerHTML = `<div class="wrap col login">
+  app.innerHTML = ui.loginAdm ? `<div class="wrap col login">
+    <h1>Insumos · Administración</h1>
+    <p class="ayuda">Ingreso de la oficina</p>
+    <label for="usr"><b>Usuario</b></label><input id="usr" type="text" autocomplete="username">
+    <label for="clave"><b>Clave</b></label><input id="clave" type="password" autocomplete="current-password">
+    <button class="btn lleno grande ancho" type="button" data-acc="entrarAdm">Entrar</button>
+    <p class="ayuda">Prototipo: cualquier usuario y clave sirven para entrar.</p>
+    <button class="cambio" type="button" data-acc="loginEnc">← Soy encargado de edificio</button>
+  </div>` : `<div class="wrap col login">
     <h1>Insumos</h1>
     <p class="ayuda">Pedido de insumos del edificio</p>
     <label for="dni"><b>Su DNI</b></label><input id="dni" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="username" placeholder="Sin puntos">
@@ -726,6 +751,7 @@ function pintarLogin() {
     <p class="ayuda">La primera vez, la clave son los últimos 4 números de su DNI. Después no se la vuelve a pedir.</p>
     <button class="btn lleno grande ancho" type="button" data-acc="entrar">Entrar</button>
     <p class="ayuda">Prototipo: cualquier número sirve para entrar.</p>
+    <button class="cambio" type="button" data-acc="loginAdm">Ingreso de la administración</button>
   </div>`;
 }
 
@@ -765,8 +791,11 @@ document.addEventListener("click", ev => {
       const d = new Date(HOY); const ahora = new Date(); d.setHours(ahora.getHours(), ahora.getMinutes());
       E.confirmado = { fecha: d.getTime(), por: YO.nombre }; guardar(); cerrarModal(); window.scrollTo(0, 0); pintarEncargado(); break;
     }
-    case "salir": E.salio = true; guardar(); ui.pantalla = "lista"; pintarEncargado(); break;
-    case "entrar": E.salio = false; guardar(); pintarEncargado(); break;
+    case "salir": fijarSesion(null); ui.pantalla = "lista"; ui.loginAdm = false; cerrarModal(); history.replaceState(null, "", location.pathname + location.search); window.scrollTo(0, 0); vista(); break;
+    case "entrar": fijarSesion({ rol: "encargado" }); E.salio = false; guardar(); window.scrollTo(0, 0); vista(); break;
+    case "entrarAdm": fijarSesion({ rol: "admin" }); history.replaceState(null, "", "#tablero"); window.scrollTo(0, 0); vista(); break;
+    case "loginAdm": ui.loginAdm = true; pintarLogin(); break;
+    case "loginEnc": ui.loginAdm = false; pintarLogin(); break;
     case "espAbrir": ui.formEsp = true; pintarEspeciales(); document.getElementById("espN").focus(); break;
     case "espNo": ui.formEsp = false; pintarEspeciales(); break;
     case "espOk": {
