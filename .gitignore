@@ -1,0 +1,5 @@
+# Datos privados: nunca al repositorio (es público)
+*.xlsx
+*.xls
+*.csv
+sql/*datos*
