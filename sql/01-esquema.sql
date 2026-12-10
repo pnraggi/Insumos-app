@@ -109,23 +109,26 @@ $$;
 create or replace function public.log_cambio() returns trigger
 language plpgsql security definer set search_path = public as $$
 declare
-  antes jsonb := case when tg_op in ('UPDATE', 'DELETE') then to_jsonb(old) end;
-  despues jsonb := case when tg_op in ('INSERT', 'UPDATE') then to_jsonb(new) end;
+  antes jsonb := case when tg_op in ('UPDATE', 'DELETE') then to_jsonb(old) - 'precios' - 'datos' - 'meta' end;
+  despues jsonb := case when tg_op in ('INSERT', 'UPDATE') then to_jsonb(new) - 'precios' - 'datos' - 'meta' end;
   k text;
   dif jsonb := '{}'::jsonb;
+  clave text;
 begin
   if tg_op = 'UPDATE' then
-    if antes = despues then return new; end if;
     for k in select jsonb_object_keys(despues) loop
-      if k not in ('actualizado_at', 'actualizado_por') and antes -> k is distinct from despues -> k then
+      if k not in ('actualizado_at', 'actualizado_por', 'decidido_at', 'decidido_por', 'efectuado_at', 'efectuado_por') and antes -> k is distinct from despues -> k then
         dif := dif || jsonb_build_object(k, jsonb_build_object('antes', antes -> k, 'despues', despues -> k));
       end if;
     end loop;
     if dif = '{}'::jsonb then return new; end if;
   end if;
+  clave := coalesce(despues, antes) ->> (case tg_table_name
+             when 'personas' then 'id' when 'periodos' then 'id'
+             when 'especiales_dec' then 'id' when 'efectuados' then 'periodo_id'
+             else 'codigo' end);
   insert into public.registro (usuario, quien, accion, tabla, clave, detalle)
-  values (auth.uid(), public.quien_soy(), lower(tg_op), tg_table_name,
-          coalesce(despues, antes) ->> (case tg_table_name when 'personas' then 'id' when 'periodos' then 'id' else 'codigo' end),
+  values (auth.uid(), public.quien_soy(), lower(tg_op), tg_table_name, clave,
           case tg_op when 'UPDATE' then dif when 'INSERT' then despues else antes end);
   return coalesce(new, old);
 end $$;

@@ -57,7 +57,18 @@
       const previo = periodos.filter(p => p.apertura < periodo.apertura)[0];
       if (previo) anterior = await q(SB.from("pedidos").select("cant").eq("periodo_id", previo.id).eq("edificio", per.edificio).maybeSingle());
     }
-    return { perfil: per, periodo, articulos, edificios, personas, pedidos, anterior: anterior ? anterior.cant : {}, cuando: Date.now() };
+    // Etapa 2 (solo Administración): si todavía no se corrió sql/02-etapa2.sql, la app sigue andando sin estos datos.
+    let etapa2 = null;
+    if (admin && periodo) {
+      const t = async p => { try { const { data, error } = await p; return error ? null : data; } catch (e) { return null; } };
+      const [dec, cot, efe] = await Promise.all([
+        t(SB.from("especiales_dec").select("*").eq("periodo_id", periodo.id)),
+        t(SB.from("cotizaciones").select("*").eq("periodo_id", periodo.id).order("codigo")),
+        t(SB.from("efectuados").select("periodo_id,meses,edificios,renglones,efectuado_at,efectuado_por").eq("periodo_id", periodo.id)),
+      ]);
+      if (dec && cot && efe) etapa2 = { dec, cot, efe: efe[0] || null };
+    }
+    return { perfil: per, periodo, periodos, articulos, edificios, personas, pedidos, anterior: anterior ? anterior.cant : {}, etapa2, cuando: Date.now() };
   }
 
   function publicar(d) {
@@ -68,6 +79,8 @@
     window.PERSONAS_DB = d.personas;
     window.PEDIDOS_DB = Object.fromEntries(d.pedidos.map(p => [p.edificio, p]));
     window.ANTERIOR_DB = d.anterior || {};
+    window.PERIODOS_DB = d.periodos || (d.periodo ? [d.periodo] : []);
+    window.ETAPA2_DB = d.etapa2 || null;
     window.DATOS_DESDE_CACHE = !!d.desdeCache;
     window.fechaLocal = fechaLocal;
   }

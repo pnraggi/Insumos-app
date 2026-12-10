@@ -7,7 +7,7 @@ const YO = { id: PERFIL.id, edificio: PERFIL.edificio, nombre: PERFIL.apellido +
 const CLAVE = "insumos-pedido-" + PERFIL.id + "-" + PERIODO.id;
 const PERIODO_ABIERTO = PERIODO.estado !== "cerrado" && HOY >= PERIODO.apertura && HOY <= PERIODO.cierre;
 let CATALOGO_BASE = (window.ARTICULOS_DB || []).slice();
-let CATALOGO = CATALOGO_BASE, CATALOGO_TODO = CATALOGO_BASE; // = base + artículos incorporados desde pedidos especiales
+let CATALOGO = CATALOGO_BASE, CATALOGO_TODO = CATALOGO_BASE; // todos los artículos (activos e inactivos)
 // Regla de la app: los edificios SIEMPRE se muestran ordenados por código, de menor a mayor (de arriba a abajo o de izquierda a derecha).
 const porCodigo = (a, b) => Number(a.codigo) - Number(b.codigo);
 const porCodigoD = (a, b) => porCodigo(a.ed, b.ed);
@@ -20,8 +20,6 @@ const fecha = d => n2(d.getDate()) + "/" + n2(d.getMonth() + 1) + "/" + d.getFul
 const hora = d => n2(d.getHours()) + ":" + n2(d.getMinutes());
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const norm = s => String(s).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
-function rng(seed) { return function () { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
-const elegir = (r, arr) => arr[Math.floor(r() * arr.length)];
 
 // Regla de normalización mensual (CLAUDE.md 4 + prompt 5.4). En la v1 vive en un solo lugar, con tests.
 function mesesDelPeriodo(a, c) {
@@ -127,16 +125,26 @@ function armarTarjetas() {
   out.forEach(t => { if (t.opciones.length > 1 && t.opciones.every(o => o.factor != null)) t.opciones.forEach(o => o.envase = true); });
   return out.sort((x, y) => x.nombre.localeCompare(y.nombre, "es"));
 }
-// Estado de la Administración (guardado en el navegador): decisiones sobre pedidos especiales, artículos nuevos, pedido efectuado y cotizaciones.
-const CLAVE_ADM = "insumos-adm-v2-" + PERFIL.id; // fase 2: decisiones sobre pedidos especiales, cotizaciones y "efectuado" (por ahora en esta computadora)
-function admInicial() { return { dec: {}, extras: [], edits: {}, edif: null, pers: null, efectuado: null, cotiz: [], est: {}, cantOv: {}, log: [] }; }
-let ADM = admInicial();
-try { const g = JSON.parse(localStorage.getItem(CLAVE_ADM)); if (g && g.dec) ADM = Object.assign(admInicial(), g); } catch (e) {}
-function guardarAdm() { try { localStorage.setItem(CLAVE_ADM, JSON.stringify(ADM)); } catch (e) {} }
-const esExtra = cod => ADM.extras.some(x => x.codigo === cod);
+// Datos de la Administración guardados en la base (etapa 2): decisiones sobre pedidos especiales, cotizaciones y pedido EFECTUADO.
+const ADM = { dec: {}, cotiz: [], efectuado: null };
+function cargarAdm(e2) {
+  ADM.dec = {}; ADM.cotiz = []; ADM.efectuado = null; if (!e2) return;
+  e2.dec.forEach(d => { ADM.dec[d.id] = { res: d.res, perm: d.perm, codigo: d.codigo }; });
+  ADM.cotiz = e2.cot.map(c => ({ codigo: c.codigo, proveedor: c.proveedor, fecha: new Date(c.cargada_at).getTime(), archivo: c.archivo, precios: c.precios || {}, oculta: c.oculta, por: c.cargada_por }));
+  ADM.efectuado = e2.efe ? { fecha: new Date(e2.efe.efectuado_at).getTime(), por: e2.efe.efectuado_por || "", edificios: e2.efe.edificios, renglones: e2.efe.renglones } : null;
+}
+cargarAdm(window.ETAPA2_DB);
+try { localStorage.removeItem("insumos-adm-v2-" + PERFIL.id); } catch (e) {} // lo que el prototipo guardaba en la computadora
+// Si todavía no se corrió sql/02-etapa2.sql, avisa en lugar de guardar.
+function faltaEtapa2() { if (window.ETAPA2_DB) return false; toast("Falta preparar la base: hay que correr sql/02-etapa2.sql en Supabase."); return true; }
+async function guardarEnBase(consulta) {
+  let r; try { r = await consulta; } catch (e) { r = { error: { message: String(e) } }; }
+  if (r.error) { toast("No se pudo guardar: " + (/fetch|network/i.test(r.error.message || "") ? "revise la conexión" : r.error.message || "error") + "."); return null; }
+  return r;
+}
 let TARJETAS, OPCIONES, CATEGORIAS;
 function reconstruirCatalogo() {
-  CATALOGO_TODO = CATALOGO_BASE.concat(ADM.extras.filter(x => !CATALOGO_BASE.some(a => a.codigo === x.codigo)));
+  CATALOGO_TODO = CATALOGO_BASE;
   CATALOGO = CATALOGO_TODO.filter(a => a.activo);
   TARJETAS = armarTarjetas();
   OPCIONES = TARJETAS.flatMap(t => t.opciones.map(o => Object.assign({ tarjeta: t }, o)));
@@ -150,24 +158,7 @@ function reconstruirPadron() {
   EDIFICIOS = eds.filter(e => e.activo).map(e => ({ codigo: e.codigo, direccion: e.direccion, tipo: e.tipo, encargados: ps.filter(p => p.activo && p.edificio === e.codigo).map(p => p.apellido + (p.nombre ? ", " + p.nombre : "")) })).sort(porCodigo);
 }
 reconstruirPadron();
-function hash(s) { let h = 2166136261; for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
 
-function cantidadEjemplo(r, o) {
-  const unidad = o.unidad;
-  if (o.envase) return elegir(r, [1, 1, 2, 2, 3, 4]);
-  if (/Talle/.test(unidad)) return elegir(r, [1, 1, 2]);
-  if (/Litro/.test(unidad)) return elegir(r, [2, 5, 5, 10, 10, 15, 20]);
-  if (/Kilogramo/.test(unidad)) return elegir(r, [2, 5, 10]);
-  if (/Gramo/.test(unidad)) return elegir(r, [500, 1000]);
-  if (ES_MEDIDA(unidad)) return elegir(r, [1, 2, 2, 4, 6]);
-  return elegir(r, [1, 2, 2, 3, 4, 6, 8]);
-}
-function pedidoEjemplo(semilla, prob, ops) {
-  const r = rng(semilla), p = {};
-  for (const o of (ops || OPCIONES)) { if (esExtra(o.codigo)) continue; if (r() < prob) p[o.key] = cantidadEjemplo(r, o); } // los artículos nuevos no tienen cantidades de ejemplo
-  return p;
-}
-const probEd = cod => 0.07 + rng(cod * 31)() * 0.08; // ejemplo: entre 7 % y 15 % de los renglones por edificio (unos 9 a 19 artículos)
 const ANTERIOR = window.ANTERIOR_DB || {}; // lo que pidió este edificio en el período anterior
 
 // ---------- Pedido propio: se guarda en el teléfono y se envía a la base ----------
@@ -538,11 +529,8 @@ document.addEventListener("input", ev => {
   fijar(k, ev.target.value);
 });
 
-// ---------- Oficina: datos de ejemplo por edificio ----------
+// ---------- Oficina: pedidos de todos los edificios ----------
 const ESTADOS = { sin_iniciar: "Sin iniciar", en_edicion: "En edición", confirmado: "Confirmado", revisado: "Revisado", sin_pedido: "Sin pedido" };
-const ASIGNADO = ["confirmado", "en_edicion", "revisado", "sin_iniciar", "confirmado", "confirmado", "en_edicion", "sin_pedido", "confirmado", "revisado", "sin_iniciar", "en_edicion", "confirmado", "sin_iniciar"];
-const OBS_EJ = ["Faltó el balde del piso 3.", "Esta vez no hace falta lavandina.", "", "", "El escobillón actual está roto.", ""];
-const ESPECIALES_EJ = { "550": [{ nombre: "Bolsas de consorcio 60 × 90", cantidad: 10, motivo: "Para el reciclado" }, { nombre: "Cinta de peligro", cantidad: 2, motivo: "Obra en la terraza" }], "259": [{ nombre: "Pilas AA", cantidad: 8, motivo: "Control del portón" }], "159": [{ nombre: "Matafuego 5 kg", cantidad: 1, motivo: "Se venció el del palier" }] };
 function datosBase() {
   return EDIFICIOS.map(ed => {
     if (ed.codigo === YO.edificio) { // el pedido propio, tal como está en este momento
@@ -580,7 +568,7 @@ function pintarTablero() {
   const esFaltan = filtroEst.size === 2 && filtroEst.has("sin_iniciar") && filtroEst.has("en_edicion");
   const vis = D.filter(x => !filtroEst.size || filtroEst.has(x.st)).sort(porCodigoD);
   app.innerHTML = `<div class="wrap of">
-    <div class="cabof"><div><h1>Tablero · ${esc(PERIODO.nombre)}</h1><p class="sub num">${PERIODO_ABIERTO ? "Período abierto" : "Período"} del ${fecha(PERIODO.apertura)} al ${fecha(PERIODO.cierre)} · hoy ${fecha(HOY)}${HOY <= PERIODO.cierre ? " · cierra en " + Math.round((PERIODO.cierre - HOY) / 864e5) + " días" : " · ya cerró"}</p></div><button class="btn sec chico" type="button" data-adm="refrescar">↻ Actualizar</button></div>
+    <div class="cabof"><div><h1>Tablero · ${esc(PERIODO.nombre)}</h1><p class="sub num">${PERIODO_ABIERTO ? "Período abierto" : PERIODO.estado === "cerrado" ? "Período cerrado" : "Período"}${PERIODO.estado === "reabierto" ? " (reabierto)" : ""} del ${fecha(PERIODO.apertura)} al ${fecha(PERIODO.cierre)} · hoy ${fecha(HOY)}${PERIODO.estado === "cerrado" ? "" : HOY < PERIODO.apertura ? " · abre en " + Math.round((PERIODO.apertura - HOY) / 864e5) + " días" : HOY <= PERIODO.cierre ? " · cierra en " + Math.round((PERIODO.cierre - HOY) / 864e5) + " días" : " · ya cerró"}</p></div><div class="herr"><button class="btn sec chico" type="button" data-adm="refrescar">↻ Actualizar</button>${PERIODO.estado === "cerrado" ? '<button class="btn sec chico" type="button" data-per="reabrir">Reabrir período</button>' : '<button class="btn sec chico" type="button" data-per="cerrar">Cerrar período</button>'}<button class="btn sec chico" type="button" data-per="nuevo">Nuevo período</button></div></div>
     <div class="cuentas">
       <button type="button" class="cuenta faltan" data-filtro="faltan" aria-pressed="${esFaltan}"><div class="n num">${faltan.length} de ${D.length}</div><div class="l">faltan confirmar</div><span class="sel">✓ Filtrando</span></button>
       ${Object.keys(ESTADOS).map(k => `<button type="button" class="cuenta" data-filtro="${k}" aria-pressed="${filtroEst.has(k)}"><div class="n num">${cuenta(k)}</div><div class="l"><span class="pill st-${k}"><span class="pt"></span>${ESTADOS[k]}</span></div><span class="sel">✓ Filtrando</span></button>`).join("")}
@@ -702,8 +690,22 @@ let adm = { espId: null };
 const pesos = n => "$ " + new Intl.NumberFormat("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
 function buscarEsp(id) { for (const x of datosEdificios()) for (const s of x.especiales) if (s.id === id) return { x, s }; return null; }
 function siguienteCodigo() { const m = Math.max(0, ...CATALOGO_TODO.map(a => parseInt(String(a.codigo).replace(/\D/g, ""), 10) || 0)); return "E" + String(m + 1).padStart(3, "0"); }
-function quitarExtraDe(dec) {
-  if (dec && dec.perm && dec.codigo) { ADM.extras = ADM.extras.filter(e => e.codigo !== dec.codigo); if (E.cant[dec.codigo] != null) { delete E.cant[dec.codigo]; try { localStorage.setItem(CLAVE, JSON.stringify(E)); } catch (e) {} } }
+// Si se había incorporado al catálogo y se cambia la decisión, el artículo nuevo se borra (o queda inactivo si no se puede borrar).
+async function quitarArticuloDe(dec) {
+  if (!(dec && dec.perm && dec.codigo)) return true;
+  let r = await SB.from("articulos").delete().eq("codigo", dec.codigo);
+  if (r.error) { r = await guardarEnBase(SB.from("articulos").update({ activo: false }).eq("codigo", dec.codigo)); if (!r) return false; }
+  window.ARTICULOS_DB = (window.ARTICULOS_DB || []).filter(a => a.codigo !== dec.codigo);
+  CATALOGO_BASE = window.ARTICULOS_DB.slice(); reconstruirCatalogo();
+  if (E.cant[dec.codigo] != null) { delete E.cant[dec.codigo]; guardarLocal(); }
+  return true;
+}
+async function decidirEsp(id, dec) {
+  const r = dec ? await guardarEnBase(SB.from("especiales_dec").upsert({ periodo_id: PERIODO.id, id, res: dec.res, perm: !!dec.perm, codigo: dec.codigo || null }))
+                : await guardarEnBase(SB.from("especiales_dec").delete().eq("periodo_id", PERIODO.id).eq("id", id));
+  if (!r) return false;
+  if (dec) ADM.dec[id] = dec; else delete ADM.dec[id];
+  return true;
 }
 function resultadoEsp(s) {
   const d = s.dec;
@@ -766,32 +768,24 @@ function armarSnapshot(cantPorEd, ops) {
 }
 function bannerEfectuado() {
   const e = ADM.efectuado; if (!e) return "";
-  return `<div class="efect" role="status"><p><b>✓ Pedido EFECTUADO</b> el ${fecha(new Date(e.fecha))} a las ${hora(new Date(e.fecha))} por la Administración. Las cantidades de ${e.edificios} edificios (${e.renglones} artículos) quedaron guardadas en el histórico.</p>
-    <div class="herr"><a class="lnk" href="#historico">Ver histórico</a><button class="lnk" type="button" data-adm="efectdeshacer">Deshacer (solo en el prototipo)</button></div></div>`;
+  return `<div class="efect" role="status"><p><b>✓ Pedido EFECTUADO</b> el ${fecha(new Date(e.fecha))} a las ${hora(new Date(e.fecha))} por ${esc(e.por || "la Administración")}. Las cantidades de ${e.edificios} edificios (${e.renglones} artículos) quedaron guardadas en el histórico.</p>
+    <div class="herr"><a class="lnk" href="#historico">Ver histórico</a><button class="lnk" type="button" data-adm="efectdeshacer">Deshacer</button></div></div>`;
 }
-const PERIODOS_EJ = [
-  { nombre: "Febrero a abril 2026", ap: new Date(2026, 1, 1), ci: new Date(2026, 3, 30), semilla: 11 },
-  { nombre: "Mayo y junio 2026", ap: new Date(2026, 4, 1), ci: new Date(2026, 5, 30), semilla: 23 },
-  { nombre: "Julio a septiembre 2026", ap: new Date(2026, 6, 1), ci: new Date(2026, 8, 30), semilla: 37 },
-  { nombre: "Octubre y noviembre 2026", ap: new Date(2026, 9, 1), ci: new Date(2026, 10, 30), semilla: 41 }
-];
-let HIST_EJ = null;
-function perfilPasado(codEd, semilla, ops) {
-  const base = pedidoEjemplo((Number(codEd) || 79) * 13, probEd(Number(codEd) || 79), ops), r = rng(semilla * 977 + Number(codEd)), out = {};
-  for (const k of Object.keys(base)) { if (r() < 0.15) continue; out[k] = Math.max(1, Math.round(base[k] * (0.6 + r() * 0.9))); }
-  return out;
-}
-function periodosHist() {
-  if (!HIST_EJ) {
-    const ops = OPCIONES.filter(o => !esExtra(o.codigo));
-    HIST_EJ = PERIODOS_EJ.map((p, i) => {
-      const cant = {}; EDIFICIOS.forEach(ed => { cant[ed.codigo] = (i === PERIODOS_EJ.length - 1 && ed.codigo === YO.edificio) ? ANTERIOR : perfilPasado(ed.codigo, p.semilla, ops); });
-      const s = armarSnapshot(cant, ops);
-      return { nombre: p.nombre, ap: p.ap.getTime(), ci: p.ci.getTime(), meses: mesesDelPeriodo(p.ap, p.ci), ejemplo: true, datos: s.datos, meta: s.meta };
-    });
+// Histórico: un período por cada pedido EFECTUADO guardado en la base (se lee al abrir la pantalla).
+let HIST = null, histCargando = false, histError = false;
+async function cargarHistorico() {
+  if (histCargando) return; histCargando = true;
+  const { data, error } = await SB.from("efectuados").select("*").then(r => r, e => ({ error: e }));
+  histCargando = false;
+  if (error) { histError = true; HIST = []; }
+  else {
+    histError = false;
+    const per = {}; (window.PERIODOS_DB || []).forEach(p => { per[p.id] = p; });
+    HIST = data.filter(e => per[e.periodo_id]).map(e => { const p = per[e.periodo_id]; return { nombre: p.nombre, ap: fechaLocal(p.apertura).getTime(), ci: fechaLocal(p.cierre).getTime(), meses: Number(e.meses), datos: e.datos || {}, meta: e.meta || {}, fecha: new Date(e.efectuado_at).getTime(), por: e.efectuado_por || "" }; }).sort((a, b) => a.ap - b.ap);
   }
-  return ADM.efectuado ? HIST_EJ.concat([Object.assign({ ejemplo: false }, ADM.efectuado)]) : HIST_EJ;
+  if ((location.hash || "").slice(1) === "historico") pintarHistorico();
 }
+function periodosHist() { return HIST || []; }
 let hist = { ed: "todos", modo: "mes", q: "" };
 const MES3 = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
 function nombreCorto(p) {
@@ -802,6 +796,7 @@ function nombreCorto(p) {
 const uCorta = u => ({ unidades: "un.", unidad: "un.", litros: "L", litro: "L", kilos: "kg", kilo: "kg", gramos: "g", gramo: "g", rollos: "rollos", rollo: "rollo", paquetes: "paq.", paquete: "paq." })[u] || u;
 function pintarHistorico() {
   app.className = "";
+  if (!HIST) { app.innerHTML = `<div class="wrap of"><h1>Histórico por consorcio</h1><p class="ayuda">Cargando…</p></div>`; cargarHistorico(); return; }
   const P = periodosHist(), R = P.slice().reverse(); // columnas de la más nueva a la más antigua
   const enSel = ed => hist.ed === "todos" || ed === hist.ed;
   const val = (p, k) => { let t = 0; for (const ed of Object.keys(p.datos)) if (enSel(ed)) t += p.datos[ed][k] || 0; return t; };
@@ -811,6 +806,7 @@ function pintarHistorico() {
   const ver = (p, k) => { const v = val(p, k); return hist.modo === "mes" ? v / p.meses : v; };
   const n = P.length, ult = P[n - 1], ant = P[n - 2];
   const variacion = k => {
+    if (!ant) return "·";
     const a = val(ult, k) / ult.meses, b = val(ant, k) / ant.meses;
     if (!a && !b) return "·"; if (!b) return `<span class="var-up">▲ nuevo</span>`; if (!a) return `<span class="var-down">▼ no</span>`;
     const pc = Math.round((a / b - 1) * 100); return pc === 0 ? `<span class="var-eq">= igual</span>` : pc > 0 ? `<span class="var-up">▲${pc}%</span>` : `<span class="var-down">▼${-pc}%</span>`;
@@ -822,7 +818,7 @@ function pintarHistorico() {
   }
   const nomEd = hist.ed === "todos" ? "Todos los consorcios" : (() => { const e = EDIFICIOS.find(z => z.codigo === hist.ed); return e.codigo + " · " + e.direccion; })();
   app.innerHTML = `<div class="wrap of">
-    <div class="cabof"><div><h1>Histórico por consorcio</h1><p class="sub">Cantidades guardadas cada vez que la Administración marca un pedido como EFECTUADO. Solo lectura.</p><p class="aviso chico" role="note"><span class="ic">!</span><span>Por ahora muestra <b>datos de ejemplo</b> de períodos anteriores. Con los pedidos reales se arma en la próxima etapa.</span></p></div></div>
+    <div class="cabof"><div><h1>Histórico por consorcio</h1><p class="sub">Cantidades guardadas cada vez que la Administración marca un pedido como EFECTUADO. Solo lectura.</p>${histError ? `<p class="aviso chico" role="alert"><span class="ic">!</span><span>No se pudo leer el histórico${window.ETAPA2_DB ? " (revise la conexión)" : ": falta correr sql/02-etapa2.sql en Supabase"}.</span></p>` : ""}</div></div>
     <div class="ctl">
       <div class="campo2"><label for="histEd"><b>Consorcio</b></label><select id="histEd"><option value="todos"${hist.ed === "todos" ? " selected" : ""}>Todos los consorcios (suma)</option>${EDIFICIOS.map(e => `<option value="${esc(e.codigo)}"${hist.ed === e.codigo ? " selected" : ""}>${esc(e.codigo)} · ${esc(e.direccion)}</option>`).join("")}</select></div>
       <div class="campo2"><label for="histQ"><b>Filtrar artículo</b></label><input id="histQ" type="search" placeholder="Ej.: detergente" value="${esc(hist.q)}"></div>
@@ -830,9 +826,9 @@ function pintarHistorico() {
         <button type="button" data-hm="mes" aria-pressed="${hist.modo === "mes"}">Por mes</button><button type="button" data-hm="total" aria-pressed="${hist.modo === "total"}">Total del período</button></div></div>
     </div>
     <p class="leyenda" aria-live="polite">${esc(nomEd)} · ${hist.modo === "mes" ? "cantidad por mes (total del período ÷ meses calendario), comparable entre períodos de distinta duración" : "total pedido en cada período"}. Columnas de la más nueva a la más antigua. «Var.» compara las cantidades por mes de los dos últimos períodos: <b class="var-down">▼ verde = disminuyó</b>, <b class="var-up">▲ rojo = aumentó</b>, <b class="var-eq">= negro = igual</b>.</p>
-    ${ADM.efectuado ? "" : `<p class="leyenda">Todavía no hay un período real: «${esc(PERIODO.nombre)}» aparece como la primera columna cuando se marca EFECTUADO en el Consolidado. Los demás son <b>datos de ejemplo</b>.</p>`}
+    ${n ? "" : `<p class="leyenda">Todavía no hay períodos en el histórico: «${esc(PERIODO.nombre)}» aparece como primera columna cuando se marca <b>Pedido EFECTUADO</b> en el Consolidado.</p>`}${n === 1 ? `<p class="leyenda">Con un solo período guardado todavía no hay contra qué comparar («Var.»).</p>` : ""}
     <div class="tabla-scroll vert"><table class="grilla hist">
-      <thead><tr><th>Artículo</th><th>Un.</th><th class="n hp">Var.<span class="sub2">últ. vs ant.</span></th>${R.map(p => `<th class="n hp" title="${esc(p.nombre)} · ${p.meses} ${p.meses === 1 ? "mes" : "meses"}${p.ejemplo ? " · datos de ejemplo" : " · efectuado " + fecha(new Date(p.fecha))}">${esc(nombreCorto(p))}<span class="sub2">${p.meses} m · ${p.ejemplo ? "ejemplo" : "efectuado"}</span></th>`).join("")}</tr></thead>
+      <thead><tr><th>Artículo</th><th>Un.</th><th class="n hp">Var.<span class="sub2">últ. vs ant.</span></th>${R.map(p => `<th class="n hp" title="${esc(p.nombre)} · ${p.meses} ${p.meses === 1 ? "mes" : "meses"}${" · efectuado " + fecha(new Date(p.fecha)) + (p.por ? " por " + esc(p.por) : "")}">${esc(nombreCorto(p))}<span class="sub2">${fmt.format(p.meses)} m</span></th>`).join("")}</tr></thead>
       <tbody>${claves.length ? `<tr class="grupo"><td>Artículos distintos pedidos</td><td></td><td></td>${R.map(p => `<td class="n">${claves.filter(k => val(p, k) > 0).length}</td>`).join("")}</tr>` + filas : `<tr><td colspan="${3 + n}">No hay cantidades guardadas para esta selección.</td></tr>`}</tbody>
     </table></div></div>`;
 }
@@ -992,21 +988,13 @@ document.addEventListener("change", ev => {
   if (ev.target.id === "histEd") { hist.ed = ev.target.value; pintarHistorico(); const s = document.getElementById("histEd"); if (s) s.focus(); }
   else if (ev.target.id === "cotArch") procesarArchivo(ev.target.files[0]);
 });
-// --- cotizaciones de ejemplo (para ver la comparación sin tener un Excel a mano) ---
-const PROV_EJ = [{ cod: "P01", nombre: "Distribuidora Norte (ejemplo)", f: 1.0, salta: 0 }, { cod: "P02", nombre: "Limpieza Total SRL (ejemplo)", f: 1.07, salta: 0.07 }, { cod: "P03", nombre: "Mayorista del Sur (ejemplo)", f: 0.96, salta: 0 }];
-function precioEjemplo(it, k, f) {
-  const r = rng(hash(it.key)), o = OPCIONES.find(x => x.key === it.key); let p;
-  if (o && o.envase) p = (/Gramo/.test(o.unidad) ? 8 + r() * 8 : /Kilogramo/.test(o.unidad) ? 2500 + r() * 2500 : 1800 + r() * 3200) * o.factor * 0.95;
-  else if (/litro/.test(it.unidad)) p = 1800 + r() * 3200;
-  else if (/kilo/.test(it.unidad)) p = 2500 + r() * 2500;
-  else if (/gramo/.test(it.unidad)) p = 8 + r() * 8;
-  else p = 900 + r() * 7000;
-  p *= f * (1 + (rng(hash(it.key + k))() - 0.5) * 0.16);
-  return p >= 100 ? Math.round(p / 10) * 10 : Math.round(p * 10) / 10;
-}
-function guardarCotizacion(c) {
-  const i = ADM.cotiz.findIndex(z => z.codigo === c.codigo); if (i >= 0) ADM.cotiz[i] = c; else ADM.cotiz.push(c);
-  guardarAdm();
+async function guardarCotizacion(c) {
+  const r = await guardarEnBase(SB.from("cotizaciones").upsert({ periodo_id: PERIODO.id, codigo: c.codigo, proveedor: c.proveedor, archivo: c.archivo, precios: c.precios, oculta: false }).select().single());
+  if (!r) return false;
+  const n = { codigo: c.codigo, proveedor: c.proveedor, fecha: new Date(r.data.cargada_at).getTime(), archivo: c.archivo, precios: c.precios, oculta: false, por: r.data.cargada_por };
+  const i = ADM.cotiz.findIndex(z => z.codigo === c.codigo); if (i >= 0) ADM.cotiz[i] = n; else ADM.cotiz.push(n);
+  ADM.cotiz.sort((a, b) => a.codigo.localeCompare(b.codigo));
+  return true;
 }
 let cotExacta = false; // filtro «comparación exacta»: solo artículos cotizados por todos los proveedores que se comparan
 function pintarCotizaciones() {
@@ -1038,7 +1026,7 @@ function pintarCotizaciones() {
     }
   }
   app.innerHTML = `<div class="wrap of">
-    <div class="cabof"><div><h1>Cotizaciones · ${esc(PERIODO.nombre)}</h1><p class="sub">Precios por proveedor sobre el consolidado del período. Los precios los ve solo la Administración.</p><p class="aviso chico" role="note"><span class="ic">!</span><span>Por ahora las cotizaciones se guardan <b>solo en esta computadora</b>. En la próxima etapa pasan a la base, compartidas por toda la oficina.</span></p></div></div>
+    <div class="cabof"><div><h1>Cotizaciones · ${esc(PERIODO.nombre)}</h1><p class="sub">Precios por proveedor sobre el consolidado del período. Los precios los ve solo la Administración.</p>${window.ETAPA2_DB ? "" : `<p class="aviso chico" role="alert"><span class="ic">!</span><span>Falta preparar la base (sql/02-etapa2.sql): todavía no se pueden guardar cotizaciones.</span></p>`}</div></div>
     <div class="pasos">
       <section class="paso"><h2>Bajar la planilla</h2>
         <p>Excel con los <b>${items.length} renglones</b> del consolidado (cantidades de todos los edificios) y una columna de precio vacía. Se la mandamos a cada proveedor.</p>
@@ -1051,12 +1039,11 @@ function pintarCotizaciones() {
         <div id="cotPrev"></div></section>
       <section class="paso"><h2>Comparar</h2>
         <p>Cada cotización es una columna; los precios van del verde (mejor) al rojo (peor) en cada artículo. Con el interruptor de cada proveedor elige cuáles se comparan.</p>
-        <button class="btn chico" type="button" data-adm="cotejemplo">Cargar una cotización de ejemplo</button>
-        <p class="ayuda">Para ver la comparación sin tener un Excel a mano (hasta 3 de ejemplo).</p></section>
+        <p class="ayuda">Las cotizaciones quedan guardadas en la base: las ve toda la oficina.</p></section>
     </div>
     <h2 class="subt">Cotizaciones cargadas (${C.length}) · se comparan ${V.length}</h2>
     <div class="tabla-scroll"><table><thead><tr><th>Proveedor</th><th>Cód.</th><th>Cargada</th><th class="n">Con precio</th><th class="n">Total cotizado</th><th class="n">Total en la comparación</th><th>En la comparación</th><th></th></tr></thead>
-      <tbody>${C.length ? C.map(c => { const n = cuenta(c), on = !c.oculta, bg = on ? colorProv(c) : "transparent"; return `<tr${on ? "" : ' class="apagada"'}><td style="background:${bg}"><b>${esc(c.proveedor)}</b></td><td style="background:${bg}"><span class="cod">${esc(c.codigo)}</span></td><td class="num">${fecha(new Date(c.fecha))}</td><td class="n">${n}/${items.length}</td><td class="n">${pesos(totalDe(c, items))}</td><td class="n">${on ? pesos(totalComp[c.codigo]) + (menor != null && totalComp[c.codigo] === menor ? ' <span class="pill st-confirmado">menor</span>' : "") : "—"}</td><td><div class="seg" role="group" aria-label="Incluir ${esc(c.proveedor)} en la comparación"><button type="button" class="si" data-adm="cotver" data-id="${esc(c.codigo)}" aria-pressed="${on}">${on ? "✓ " : ""}Está</button><button type="button" class="no" data-adm="cotver" data-id="${esc(c.codigo)}" data-off="1" aria-pressed="${!on}">${!on ? "✓ " : ""}No está</button></div></td><td><button class="lnk" type="button" data-adm="cotquitar" data-id="${esc(c.codigo)}" title="Borrar esta cotización">Eliminar</button></td></tr>`; }).join("") + `<tr><td colspan="5"><b>Mejor precio artículo por artículo</b> <span class="leyenda">(${comp.length} renglones comparados de ${items.length})</span></td><td class="n"><b>${pesos(totalMejor)}</b></td><td colspan="2"></td></tr>` : `<tr><td colspan="8">Todavía no hay cotizaciones cargadas.</td></tr>`}</tbody></table></div>
+      <tbody>${C.length ? C.map(c => { const n = cuenta(c), on = !c.oculta, bg = on ? colorProv(c) : "transparent"; return `<tr${on ? "" : ' class="apagada"'}><td style="background:${bg}"><b>${esc(c.proveedor)}</b></td><td style="background:${bg}"><span class="cod">${esc(c.codigo)}</span></td><td class="num">${fecha(new Date(c.fecha))}${c.por ? `<br><span class="leyenda">${esc(c.por)}</span>` : ""}</td><td class="n">${n}/${items.length}</td><td class="n">${pesos(totalDe(c, items))}</td><td class="n">${on ? pesos(totalComp[c.codigo]) + (menor != null && totalComp[c.codigo] === menor ? ' <span class="pill st-confirmado">menor</span>' : "") : "—"}</td><td><div class="seg" role="group" aria-label="Incluir ${esc(c.proveedor)} en la comparación"><button type="button" class="si" data-adm="cotver" data-id="${esc(c.codigo)}" aria-pressed="${on}">${on ? "✓ " : ""}Está</button><button type="button" class="no" data-adm="cotver" data-id="${esc(c.codigo)}" data-off="1" aria-pressed="${!on}">${!on ? "✓ " : ""}No está</button></div></td><td><button class="lnk" type="button" data-adm="cotquitar" data-id="${esc(c.codigo)}" title="Borrar esta cotización">Eliminar</button></td></tr>`; }).join("") + `<tr><td colspan="5"><b>Mejor precio artículo por artículo</b> <span class="leyenda">(${comp.length} renglones comparados de ${items.length})</span></td><td class="n"><b>${pesos(totalMejor)}</b></td><td colspan="2"></td></tr>` : `<tr><td colspan="8">Todavía no hay cotizaciones cargadas.</td></tr>`}</tbody></table></div>
     ${C.length ? `<div class="herr"><h2 class="subt" style="margin:0">Comparación por artículo</h2>
       <button class="btn chico${cotExacta ? " lleno" : ""}" type="button" data-adm="cotexacta" aria-pressed="${cotExacta}">${cotExacta ? "✓ " : ""}Comparación exacta</button></div>
     <p class="leyenda leg">Mejor precio <span class="barra" aria-hidden="true"></span> peor precio · en <b>negrita</b> el mejor de cada artículo · «–» = no cotizó. El color de cada proveedor resume cómo le fue en general. ${cotExacta ? `<b>Comparación exacta activada:</b> solo los ${comp.length} artículos que cotizaron todos los proveedores comparados.` : "Con «Comparación exacta» se ocultan los artículos que no cotizaron todos."}</p>
@@ -1074,15 +1061,18 @@ document.addEventListener("click", async ev => {
     }
     case "espno": {
       const z = buscarEsp(id); if (!z || (z.s.dec && z.s.dec.res === "no")) return;
-      quitarExtraDe(z.s.dec); ADM.dec[id] = { res: "no" }; guardarAdm(); reconstruirCatalogo(); repintar({ a: "espno", id }); toast("Rechazado."); break;
+      if (faltaEtapa2() || !(await quitarArticuloDe(z.s.dec)) || !(await decidirEsp(id, { res: "no" }))) return;
+      repintar({ a: "espno", id }); toast("Rechazado."); break;
     }
     case "espundo": {
       const z = buscarEsp(id); if (!z) return;
-      quitarExtraDe(z.s.dec); delete ADM.dec[id]; guardarAdm(); reconstruirCatalogo(); repintar({ a: "espsi", id }); toast("Vuelve a quedar pendiente de aprobación."); break;
+      if (faltaEtapa2() || !(await quitarArticuloDe(z.s.dec)) || !(await decidirEsp(id, null))) return;
+      repintar({ a: "espsi", id }); toast("Vuelve a quedar pendiente de aprobación."); break;
     }
     case "espunavez": {
       const z = buscarEsp(id); if (!z) return;
-      quitarExtraDe(z.s.dec); ADM.dec[id] = { res: "si", perm: false }; guardarAdm(); reconstruirCatalogo(); cerrarModal(); repintar({ a: "espsi", id });
+      if (faltaEtapa2() || !(await quitarArticuloDe(z.s.dec)) || !(await decidirEsp(id, { res: "si", perm: false }))) return;
+      cerrarModal(); repintar({ a: "espsi", id });
       toast("Aprobado solo esta vez: no queda en el catálogo."); break;
     }
     case "espperm": { const z = buscarEsp(id); if (z) modalAltaCatalogo(z); break; }
@@ -1090,13 +1080,20 @@ document.addEventListener("click", async ev => {
       const z = buscarEsp(id); if (!z) return;
       const nom = document.getElementById("nvNom").value.trim(), marca = document.getElementById("nvMarca").value.trim(), err = document.getElementById("nvErr");
       if (!nom) { err.hidden = false; err.textContent = "Escriba el nombre del artículo."; return; }
-      quitarExtraDe(z.s.dec); reconstruirCatalogo();
+      if (faltaEtapa2()) return;
+      b.disabled = true;
+      if (!(await quitarArticuloDe(z.s.dec))) { b.disabled = false; return; }
       const cod = siguienteCodigo();
-      ADM.extras.push({ codigo: cod, articulo: nom, marca, nombre: nom + (marca ? " " + marca : ""), categoria: document.getElementById("nvCat").value, unidad: document.getElementById("nvUni").value, variante: "", presentacion: "", activo: true, observacion: "Incorporado desde un pedido especial del edificio " + z.x.ed.codigo + "." });
-      ADM.dec[id] = { res: "si", perm: true, codigo: cod }; guardarAdm(); reconstruirCatalogo(); cerrarModal(); repintar({ a: "espsi", id });
+      const art = { codigo: cod, articulo: nom, marca, nombre: nom + (marca ? " " + marca : ""), categoria: document.getElementById("nvCat").value, unidad: document.getElementById("nvUni").value, variante: "", presentacion: "", activo: true, observacion: "Incorporado desde un pedido especial del edificio " + z.x.ed.codigo + "." };
+      const r = await guardarEnBase(SB.from("articulos").insert(art).select().single());
+      if (!r) { b.disabled = false; return; }
+      window.ARTICULOS_DB = (window.ARTICULOS_DB || []).concat([r.data]); CATALOGO_BASE = window.ARTICULOS_DB.slice(); reconstruirCatalogo();
+      if (!(await decidirEsp(id, { res: "si", perm: true, codigo: cod }))) { b.disabled = false; return; }
+      cerrarModal(); repintar({ a: "espsi", id });
       toast("Incorporado al catálogo como " + cod + ". Los encargados ya lo ven."); break;
     }
     case "efectuar": {
+      if (faltaEtapa2()) return;
       const D = datosEdificios(), faltan = D.filter(x => x.st === "sin_iniciar" || x.st === "en_edicion"), pend = D.flatMap(x => x.especiales).filter(s => !s.dec);
       const cant = {}; D.forEach(x => cant[x.ed.codigo] = x.cant); const s = armarSnapshot(cant, OPCIONES);
       const claves = new Set(); Object.values(s.datos).forEach(d => Object.keys(d).forEach(k => claves.add(k)));
@@ -1112,11 +1109,29 @@ document.addEventListener("click", async ev => {
     case "efectok": {
       const D = datosEdificios(), cant = {}; D.forEach(x => cant[x.ed.codigo] = x.cant);
       const s = armarSnapshot(cant, OPCIONES), claves = new Set(); Object.values(s.datos).forEach(d => Object.keys(d).forEach(k => claves.add(k)));
-      const f = new Date(HOY); const ahora = new Date(); f.setHours(ahora.getHours(), ahora.getMinutes());
-      ADM.efectuado = { fecha: f.getTime(), nombre: PERIODO.nombre, ap: PERIODO.apertura.getTime(), ci: PERIODO.cierre.getTime(), meses: MESES, datos: s.datos, meta: s.meta, edificios: Object.values(s.datos).filter(d => Object.keys(d).length).length, renglones: claves.size };
-      guardarAdm(); cerrarModal(); repintar(); toast("Pedido EFECTUADO: las cantidades quedaron en el histórico."); break;
+      const fila = { periodo_id: PERIODO.id, meses: MESES, datos: s.datos, meta: s.meta, edificios: Object.values(s.datos).filter(d => Object.keys(d).length).length, renglones: claves.size };
+      b.disabled = true;
+      const r = await guardarEnBase(SB.from("efectuados").upsert(fila).select("efectuado_at,efectuado_por").single());
+      if (!r) { b.disabled = false; return; }
+      ADM.efectuado = { fecha: new Date(r.data.efectuado_at).getTime(), por: r.data.efectuado_por || YO.nombre, edificios: fila.edificios, renglones: fila.renglones }; HIST = null;
+      cerrarModal(); repintar(); toast("Pedido EFECTUADO: las cantidades quedaron en el histórico."); break;
     }
-    case "efectdeshacer": ADM.efectuado = null; guardarAdm(); repintar(); toast("Se quitó el registro del histórico (en la app real, esto es una reapertura con motivo)."); break;
+    case "efectdeshacer":
+      abrirModal(`<h2>¿Deshacer el pedido EFECTUADO?</h2>
+        <p>Las cantidades de «${esc(PERIODO.nombre)}» salen del histórico. Después se puede volver a marcar EFECTUADO (por ejemplo, después de corregir un pedido).</p>
+        <div class="campo2"><label for="efMot">Motivo (queda en el registro)</label><input id="efMot" type="text" autocomplete="off"></div>
+        <p class="ayuda" id="efErr" hidden></p>
+        <button class="btn peligro grande ancho" type="button" data-adm="efectdeshacerok">Sí, deshacer</button>
+        <button class="btn sec ancho" type="button" data-acc="cerrar">No, volver</button>`);
+      document.getElementById("efMot").focus(); break;
+    case "efectdeshacerok": {
+      const mot = document.getElementById("efMot").value.trim(), err = document.getElementById("efErr");
+      if (!mot) { err.hidden = false; err.textContent = "Escriba el motivo."; document.getElementById("efMot").focus(); return; }
+      b.disabled = true;
+      if (!(await guardarEnBase(SB.from("efectuados").delete().eq("periodo_id", PERIODO.id)))) { b.disabled = false; return; }
+      SB.rpc("registrar", { p_accion: "efectuado_deshecho", p_clave: String(PERIODO.id), p_motivo: mot, p_detalle: { periodo: PERIODO.nombre } }).then(() => {}, () => {});
+      ADM.efectuado = null; HIST = null; cerrarModal(); repintar(); toast("Se quitó el pedido EFECTUADO del histórico."); break;
+    }
     case "plantilla": {
       const msg = document.getElementById("msgPlantilla");
       try {
@@ -1132,23 +1147,26 @@ document.addEventListener("click", async ev => {
     }
     case "cotdescartar": cotUI = { parsed: null, archivo: "" }; document.getElementById("cotPrev").innerHTML = ""; document.getElementById("cotArch").value = ""; break;
     case "cotguardar": {
-      const r = cotUI.parsed, pv = document.getElementById("cotProv"), nombre = pv.value.trim(); if (!r) return;
+      const r = cotUI.parsed, pv = document.getElementById("cotProv"), nombre = pv.value.trim(); if (!r || faltaEtapa2()) return;
       if (!nombre) { toast("Escriba el nombre del proveedor."); pv.focus(); return; }
       let cod = document.getElementById("cotCod").value.trim().toUpperCase();
       if (!cod) { let i = ADM.cotiz.length + 1; while (ADM.cotiz.some(c => c.codigo === "P" + n2(i))) i++; cod = "P" + n2(i); }
       const reemplaza = ADM.cotiz.some(c => c.codigo === cod);
-      guardarCotizacion({ codigo: cod, proveedor: nombre, fecha: Date.now(), archivo: cotUI.archivo, precios: r.precios });
+      b.disabled = true;
+      if (!(await guardarCotizacion({ codigo: cod, proveedor: nombre, archivo: cotUI.archivo, precios: r.precios }))) { b.disabled = false; return; }
       cotUI = { parsed: null, archivo: "" }; pintarCotizaciones(); toast(reemplaza ? "Cotización " + cod + " reemplazada." : "Cotización guardada como " + cod + "."); break;
     }
-    case "cotejemplo": {
-      const n = ADM.cotiz.filter(c => c.ejemplo).length; if (n >= PROV_EJ.length) { toast("Ya están las 3 cotizaciones de ejemplo."); return; }
-      const p = PROV_EJ[n], items = itemsCotizar(), r = rng(hash(p.cod)), precios = {};
-      items.forEach(it => { if (r() >= p.salta) precios[it.key] = precioEjemplo(it, p.cod, p.f); });
-      guardarCotizacion({ codigo: p.cod, proveedor: p.nombre, fecha: Date.now(), archivo: "(ejemplo)", precios, ejemplo: true }); pintarCotizaciones(); toast("Se cargó " + p.nombre + "."); break;
-    }
-    case "cotver": { const c = ADM.cotiz.find(z => z.codigo === id); if (!c) return; c.oculta = !!b.dataset.off; guardarAdm(); pintarCotizaciones(); const nb = [...app.querySelectorAll('[data-adm="cotver"]')].find(e => e.dataset.id === id && !!e.dataset.off === !!b.dataset.off); if (nb) nb.focus({ preventScroll: true }); break; }
+    case "cotver": { const c = ADM.cotiz.find(z => z.codigo === id); if (!c || c.oculta === !!b.dataset.off) return; if (!(await guardarEnBase(SB.from("cotizaciones").update({ oculta: !!b.dataset.off }).eq("periodo_id", PERIODO.id).eq("codigo", id)))) return; c.oculta = !!b.dataset.off; pintarCotizaciones(); const nb = [...app.querySelectorAll('[data-adm="cotver"]')].find(e => e.dataset.id === id && !!e.dataset.off === !!b.dataset.off); if (nb) nb.focus({ preventScroll: true }); break; }
     case "cotexacta": cotExacta = !cotExacta; pintarCotizaciones(); { const nb = app.querySelector('[data-adm="cotexacta"]'); if (nb) nb.focus({ preventScroll: true }); } break;
-    case "cotquitar": ADM.cotiz = ADM.cotiz.filter(c => c.codigo !== id); guardarAdm(); pintarCotizaciones(); toast("Cotización quitada."); break;
+    case "cotquitar": {
+      const c = ADM.cotiz.find(z => z.codigo === id); if (!c) return;
+      abrirModal(`<h2>¿Eliminar la cotización ${esc(c.codigo)}?</h2><p>Se borran los precios de <b>${esc(c.proveedor)}</b> para todo el equipo de la oficina. Queda en el registro de cambios.</p>
+        <button class="btn peligro grande ancho" type="button" data-adm="cotquitarok" data-id="${esc(c.codigo)}">Sí, eliminar</button><button class="btn sec ancho" type="button" data-acc="cerrar">No, volver</button>`); break;
+    }
+    case "cotquitarok":
+      b.disabled = true;
+      if (!(await guardarEnBase(SB.from("cotizaciones").delete().eq("periodo_id", PERIODO.id).eq("codigo", id)))) { b.disabled = false; return; }
+      ADM.cotiz = ADM.cotiz.filter(c => c.codigo !== id); cerrarModal(); pintarCotizaciones(); toast("Cotización eliminada."); break;
   }
 });
 
@@ -1234,7 +1252,6 @@ async function procesarCatalogo(file) {
 }
 function pintarCatalogo() {
   app.className = "";
-  const ed = Object.keys(ADM.edits || {}).length, ex = ADM.extras.length;
   const sec = (tit, desc, tipo, arch, prev, btn) => `<section class="paso"><h2>${tit}</h2><p>${desc}</p>${btn}<div class="campo2"><label for="${arch}">Subir planilla actualizada (.xlsx)</label><input id="${arch}" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></div><div id="${prev}"></div></section>`;
   app.innerHTML = `<div class="wrap of">
     <div class="cabof"><div><h1>Base de datos: productos, edificios y encargados</h1><p class="sub">Se baja a Excel, se corrige o amplía, se vuelve a subir y se ve una vista previa antes de aplicar. Siempre se busca por código: nada se borra, lo que falta queda inactivo y el histórico se conserva.</p></div></div>
@@ -1280,7 +1297,7 @@ document.addEventListener("click", async ev => {
 // Vuelve a leer todo de la base (después de aplicar una planilla).
 async function recargarTodo() {
   try { await recargarDatos(); } catch (e) { toast("Guardado, pero no se pudo volver a leer la base. Recargue la página."); return; }
-  CATALOGO_BASE = (window.ARTICULOS_DB || []).slice(); reconstruirCatalogo(); reconstruirPadron();
+  CATALOGO_BASE = (window.ARTICULOS_DB || []).slice(); reconstruirCatalogo(); reconstruirPadron(); cargarAdm(window.ETAPA2_DB);
 }
 document.addEventListener("click", async ev => {
   const b = ev.target.closest("[data-adm]"); if (!b) return;
@@ -1484,11 +1501,14 @@ document.addEventListener("click", ev => {
     return;
   }
 });
-const ACCIONES = { pedido_estado: "Cambio de estado", pedido_administracion: "Cambio de la Administración", clave_restablecida: "Clave restablecida", clave_cambiada: "Cambió su clave", planilla_catalogo: "Planilla de productos", planilla_edificios: "Planilla de edificios", planilla_personas: "Planilla de encargados", insert: "Alta", update: "Cambio", delete: "Baja" };
-const TABLAS = { edificios: "Edificio", articulos: "Producto", personas: "Persona", periodos: "Período", pedidos: "Pedido" };
+const ACCIONES = { pedido_estado: "Cambio de estado", pedido_administracion: "Cambio de la Administración", clave_restablecida: "Clave restablecida", clave_cambiada: "Cambió su clave", planilla_catalogo: "Planilla de productos", planilla_edificios: "Planilla de edificios", planilla_personas: "Planilla de encargados", efectuado_deshecho: "Pedido EFECTUADO deshecho", periodo_reabierto: "Período reabierto", periodo_cerrado: "Período cerrado", periodo_nuevo: "Período nuevo", insert: "Alta", update: "Cambio", delete: "Baja" };
+const TABLAS = { edificios: "Edificio", articulos: "Producto", personas: "Persona", periodos: "Período", pedidos: "Pedido", especiales_dec: "Pedido especial", cotizaciones: "Cotización", efectuados: "Pedido EFECTUADO" };
 function textoRegistro(l) {
   const d = l.detalle || {};
   if (l.accion === "pedido_estado" || l.accion === "pedido_administracion") return (d.estado_antes ? ESTADOS[d.estado_antes] + " → " : "") + (ESTADOS[d.estado] || d.estado || "") + (d.renglones != null ? " · " + d.renglones + " renglones" : "");
+  if (l.tabla === "especiales_dec" && l.accion !== "delete") return d.res ? (d.res === "no" ? "Rechazado" : d.perm ? "Aprobado · al catálogo " + (d.codigo || "") : "Aprobado · solo esta vez") : Object.keys(d).join(", ");
+  if (l.tabla === "cotizaciones" && l.accion === "insert") return d.proveedor || "";
+  if (l.tabla === "efectuados" && l.accion === "insert") return d.edificios + " edificios · " + d.renglones + " artículos";
   if (l.accion === "update") return Object.keys(d).join(", ");
   if (l.accion.startsWith("planilla_")) return ["nuevos", "cambios", "desactivados"].filter(k => d[k]).map(k => d[k] + " " + k).join(", ") || "sin cambios";
   return "";
@@ -1508,6 +1528,82 @@ function registroTablero() {
   setTimeout(() => cargarRegistro("regTablero", ["pedido_estado", "pedido_administracion"], 15), 0);
   return `<h2 class="subt">Movimientos de los pedidos</h2><div id="regTablero"><p class="ayuda">Cargando…</p></div>`;
 }
+
+// ---------- Períodos: cerrar, reabrir y crear uno nuevo (Administración) ----------
+const MES_L = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+const isoDia = d => d.getFullYear() + "-" + n2(d.getMonth() + 1) + "-" + n2(d.getDate());
+const may1 = t => t.charAt(0).toUpperCase() + t.slice(1);
+function nombrePeriodo(a, c) {
+  const n = (c.getFullYear() - a.getFullYear()) * 12 + c.getMonth() - a.getMonth();
+  if (n <= 0) return may1(MES_L[a.getMonth()]) + " " + a.getFullYear();
+  const une = n === 1 ? " y " : " a ";
+  if (a.getFullYear() === c.getFullYear()) return may1(MES_L[a.getMonth()]) + une + MES_L[c.getMonth()] + " " + c.getFullYear();
+  return may1(MES_L[a.getMonth()]) + " " + a.getFullYear() + une + MES_L[c.getMonth()] + " " + c.getFullYear();
+}
+let perNombreTocado = false;
+function sugerirNombrePeriodo() {
+  const a = document.getElementById("pnAp"), c = document.getElementById("pnCi"), nom = document.getElementById("pnNom");
+  if (!a || !c || !nom || perNombreTocado || !a.value || !c.value) return;
+  nom.value = nombrePeriodo(fechaLocal(a.value), fechaLocal(c.value));
+}
+document.addEventListener("input", ev => { if (ev.target.id === "pnNom") perNombreTocado = true; if (ev.target.id === "pnAp" || ev.target.id === "pnCi") sugerirNombrePeriodo(); });
+document.addEventListener("click", async ev => {
+  const b = ev.target.closest("[data-per]"); if (!b) return;
+  const a = b.dataset.per, err = document.getElementById("pnErr");
+  const mal = t => { err.hidden = false; err.textContent = t; b.disabled = false; };
+  if (a === "cerrar") abrirModal(`<h2>¿Cerrar «${esc(PERIODO.nombre)}»?</h2>
+      <p>Los encargados ya no pueden cargar ni cambiar su pedido. La Administración sí puede seguir corrigiendo pedidos y marcar el pedido EFECTUADO.</p>
+      <p class="ayuda" id="pnErr" hidden></p>
+      <button class="btn lleno grande ancho" type="button" data-per="cerrarok">Sí, cerrar el período</button><button class="btn sec ancho" type="button" data-acc="cerrar">No, volver</button>`);
+  if (a === "cerrarok") {
+    b.disabled = true;
+    if (!(await guardarEnBase(SB.from("periodos").update({ estado: "cerrado" }).eq("id", PERIODO.id)))) { b.disabled = false; return; }
+    location.reload();
+  }
+  if (a === "reabrir") {
+    const ci = new Date(Math.max(PERIODO.cierre, HOY.getTime() + 7 * 864e5));
+    abrirModal(`<h2>Reabrir «${esc(PERIODO.nombre)}»</h2>
+      <p>Los encargados que todavía no confirmaron pueden volver a cargar su pedido hasta la nueva fecha de cierre.</p>
+      <div class="campo2"><label for="prCi">Cierra el</label><input id="prCi" type="date" value="${isoDia(ci)}"></div>
+      <div class="campo2"><label for="prMot">Motivo (queda en el registro)</label><input id="prMot" type="text" autocomplete="off"></div>
+      <p class="ayuda" id="pnErr" hidden></p>
+      <button class="btn lleno grande ancho" type="button" data-per="reabrirok">Reabrir</button><button class="btn sec ancho" type="button" data-acc="cerrar">Cancelar</button>`);
+    document.getElementById("prMot").focus();
+  }
+  if (a === "reabrirok") {
+    const ci = document.getElementById("prCi").value, mot = document.getElementById("prMot").value.trim();
+    if (!ci) return mal("Elija la fecha de cierre.");
+    if (fechaLocal(ci) < PERIODO.apertura) return mal("El cierre no puede ser antes de la apertura (" + fecha(PERIODO.apertura) + ").");
+    if (!mot) return mal("Escriba el motivo.");
+    b.disabled = true;
+    if (!(await guardarEnBase(SB.from("periodos").update({ estado: "reabierto", cierre: ci }).eq("id", PERIODO.id)))) { b.disabled = false; return; }
+    await SB.rpc("registrar", { p_accion: "periodo_reabierto", p_clave: String(PERIODO.id), p_motivo: mot, p_detalle: { cierre: ci } }).then(() => {}, () => {});
+    location.reload();
+  }
+  if (a === "nuevo") {
+    const d1 = new Date(PERIODO.cierre.getTime() + 864e5), ap = d1 < HOY ? new Date(HOY) : d1, ci = new Date(ap.getFullYear(), ap.getMonth() + 2, 0);
+    perNombreTocado = false;
+    abrirModal(`<h2>Nuevo período de pedido</h2>
+      ${ADM.efectuado ? "" : `<div class="aviso chico"><span class="ic">!</span><span>«${esc(PERIODO.nombre)}» todavía <b>no se marcó EFECTUADO</b>: si sigue, sus cantidades no entran al histórico. Puede hacerlo antes desde el Consolidado.</span></div>`}
+      <div class="campo2"><label for="pnAp">Abre el</label><input id="pnAp" type="date" value="${isoDia(ap)}"></div>
+      <div class="campo2"><label for="pnCi">Cierra el</label><input id="pnCi" type="date" value="${isoDia(ci)}"></div>
+      <div class="campo2"><label for="pnNom">Nombre</label><input id="pnNom" type="text" value="${esc(nombrePeriodo(ap, ci))}" autocomplete="off"></div>
+      <p class="ayuda">${PERIODO.estado === "cerrado" ? "" : `«${esc(PERIODO.nombre)}» queda cerrado. `}Los encargados ven el período nuevo la próxima vez que abran la app; «Repetir lo anterior» les trae lo que pidieron en este.</p>
+      <p class="ayuda" id="pnErr" hidden></p>
+      <button class="btn lleno grande ancho" type="button" data-per="nuevook">Crear el período</button><button class="btn sec ancho" type="button" data-acc="cerrar">Cancelar</button>`);
+  }
+  if (a === "nuevook") {
+    const ap = document.getElementById("pnAp").value, ci = document.getElementById("pnCi").value, nom = document.getElementById("pnNom").value.trim();
+    if (!ap || !ci) return mal("Elija las fechas de apertura y de cierre.");
+    if (fechaLocal(ci) < fechaLocal(ap)) return mal("El cierre no puede ser antes de la apertura.");
+    if (fechaLocal(ap) <= PERIODO.apertura) return mal("El período nuevo tiene que abrir después del " + fecha(PERIODO.apertura) + ".");
+    if (!nom) return mal("Escriba el nombre del período.");
+    b.disabled = true;
+    if (PERIODO.estado !== "cerrado" && !(await guardarEnBase(SB.from("periodos").update({ estado: "cerrado" }).eq("id", PERIODO.id)))) { b.disabled = false; return; }
+    if (!(await guardarEnBase(SB.from("periodos").insert({ nombre: nom, apertura: ap, cierre: ci })))) { b.disabled = false; return; }
+    location.hash = "#tablero"; location.reload();
+  }
+});
 
 // ---------- Inicio ----------
 vista();

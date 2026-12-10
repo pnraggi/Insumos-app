@@ -10,8 +10,9 @@ Los datos viven en **Supabase** (base de datos + ingreso). La app se publica en 
 ## Puesta en marcha de la base (una sola vez)
 
 1. Supabase → **SQL Editor** → pegar y correr `sql/01-esquema.sql` (tablas, reglas de acceso y registro de cambios).
-2. Pegar y correr el archivo **privado** de datos iniciales (edificios, productos, período y personas). No está en el repositorio porque tiene DNI y teléfonos.
-3. Supabase → Authentication → Sign In / Providers: **desactivar "Allow new users to sign up"** (los usuarios los crea la oficina desde la app) y dejar **"Confirm email" desactivado**.
+2. Pegar y correr `sql/02-etapa2.sql` (pedidos especiales, cotizaciones, pedido EFECTUADO / histórico).
+3. Pegar y correr el archivo **privado** de datos iniciales (edificios, productos, período y personas). No está en el repositorio porque tiene DNI y teléfonos.
+4. Supabase → Authentication → Sign In / Providers: **desactivar "Allow new users to sign up"** (los usuarios los crea la oficina desde la app) y dejar **"Confirm email" desactivado**.
 
 La clave inicial de cada persona son los últimos 4 números de su DNI. Cada uno la puede cambiar desde la app; la oficina la puede restablecer.
 
@@ -29,14 +30,19 @@ La clave inicial de cada persona son los últimos 4 números de su DNI. Cada uno
 | `app.js` | Pantallas y lógica. |
 | `config.js` | Conexión a Supabase. |
 | `sql/01-esquema.sql` | Esquema de la base, reglas de acceso, registro y funciones de usuarios. |
+| `sql/02-etapa2.sql` | Decisiones sobre pedidos especiales, cotizaciones y pedidos EFECTUADOS (histórico). Solo Administración. |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Instalación en el teléfono y uso sin conexión. Al cambiar archivos, subir `VERSION` en `sw.js`. |
 | `vendor/` | Librerías: Supabase JS 2.119.2 y JSZip 3.10.1 (MIT). |
 
-## Pendiente (etapa 2)
+## Cómo funciona un período
 
-- Histórico con los pedidos reales de períodos cerrados (hoy muestra datos de ejemplo).
-- Cotizaciones, decisiones sobre pedidos especiales y "pedido efectuado" guardados en la base (hoy quedan en la computadora de quien los carga).
-- Alta y cierre de períodos desde la app.
+1. **Tablero → Nuevo período**: fechas y nombre. El período anterior queda cerrado.
+2. Los encargados cargan y confirman. La oficina sigue el avance en el Tablero y puede **Cerrar** o **Reabrir** (con motivo y nueva fecha de cierre).
+3. **Consolidado**: aprobar o rechazar los pedidos especiales (si se aprueba como permanente, el artículo entra al catálogo para todos).
+4. **Cotizaciones**: bajar la planilla, mandarla a los proveedores, subir lo que devuelven y comparar.
+5. **Consolidado → Pedido EFECTUADO**: las cantidades quedan en el **Histórico** (se puede deshacer con motivo).
+
+Todo queda en el registro de cambios (Base de datos).
 
 ## Probarla en la computadora
 
