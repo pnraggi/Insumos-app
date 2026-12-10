@@ -276,6 +276,7 @@ function cabecera() {
       <h1>${esc(ed.direccion)}</h1>
       <div class="per">${esc(PERIODO.nombre)}</div>
       <div class="fechas num">Del ${fecha(PERIODO.apertura)} al ${fecha(PERIODO.cierre)}</div>
+      <div class="usuario">Usuario: ${esc(YO.nombre)}</div>
       <div class="sync" id="sync"><span class="pt"></span><span></span></div>
     </div>
     <button class="btn-salir" type="button" data-acc="salir">Salir</button>
@@ -311,6 +312,7 @@ function globo(i, texto) {
 
 function pintarLista() {
   const tieneAnterior = Object.keys(ANTERIOR).length > 0;
+  if (!tieneAnterior && E.ayuda === 0) E.ayuda = 1; // sin período anterior no hay "Repetir lo anterior": se saltea esa ayuda
   app.className = "con-pie";
   app.innerHTML = `<div class="fijo">` + cabecera() + `<div class="wrap col stack tope">
     ${globo(0, "Toque <b>Repetir lo anterior</b> y se cargan las cantidades de la vez pasada. Después cambie solo lo que haga falta.")}
