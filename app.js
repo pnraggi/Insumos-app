@@ -666,8 +666,8 @@ function pintarConsolidado() {
     <p class="leyenda"><b>Referencias</b> · código de edificio → dirección: ${D.map(x => `<span class="cod">${esc(x.ed.codigo)}</span> ${esc(x.ed.direccion)}`).join(" · ")}</p>
     <h2 style="margin:8px 0 0;font-size:22px">Pedidos especiales (fuera del catálogo)</h2>
     <p class="leyenda">Para cada pedido especial toque <b>Sí</b> o <b>No</b>. Si es Sí, la app pregunta si el artículo se incorpora de forma permanente al catálogo o si entra solo por esta vez (en ese caso se pierde la historia del artículo).</p>
-    <div class="tabla-scroll"><table><thead><tr><th>Pedido</th><th class="n">Cantidad</th><th>Motivo</th><th>Edificio</th><th>¿Aprobar?</th><th>Resultado</th></tr></thead>
-      <tbody>${esp.length ? esp.map(({ x, s }) => `<tr><td>${esc(s.nombre)}</td><td class="n">${fmt.format(s.cantidad)}</td><td>${esc(s.motivo)}</td><td><span class="cod">${esc(x.ed.codigo)}</span> ${esc(x.ed.direccion)}</td><td>${controlSiNo(s)}</td><td>${resultadoEsp(s)}</td></tr>`).join("") : `<tr><td colspan="6">No hay pedidos especiales.</td></tr>`}</tbody></table></div>
+    <div class="tabla-scroll"><table><thead><tr><th>Pedido</th><th class="n">Cantidad</th><th>Motivo</th><th>Edificio</th><th>¿Aprobar?</th><th>Resultado</th><th></th></tr></thead>
+      <tbody>${esp.length ? esp.map(({ x, s }) => `<tr><td>${esc(s.nombre)}</td><td class="n">${fmt.format(s.cantidad)}</td><td>${esc(s.motivo)}</td><td><span class="cod">${esc(x.ed.codigo)}</span> ${esc(x.ed.direccion)}</td><td>${controlSiNo(s)}</td><td>${resultadoEsp(s)}</td><td><button class="lnk borrar" type="button" data-adm="espborrar" data-id="${esc(s.id)}" title="Quitar este renglón del pedido del edificio">Borrar</button></td></tr>`).join("") : `<tr><td colspan="7">No hay pedidos especiales.</td></tr>`}</tbody></table></div>
   </div>`;
   const f = document.getElementById("filtroCons");
   f.addEventListener("input", () => { filtroCons = f.value; const pos = f.selectionStart; pintarConsolidado(); const g = document.getElementById("filtroCons"); g.focus(); g.setSelectionRange(pos, pos); });
@@ -1445,6 +1445,7 @@ function modalEstado(cod) {
     <p class="ayuda">Estado actual: <span class="pill st-${x.st}"><span class="pt"></span>${ESTADOS[x.st]}</span>. El cambio es de la Administración, queda registrado con su motivo y no necesita al encargado.</p>
     <div class="opcest" role="radiogroup" aria-label="Nuevo estado">${Object.keys(ESTADOS).map(k => `<label class="orad"><input type="radio" name="nuevoSt" value="${k}"${k === x.st ? " checked" : ""}><span><span class="pill st-${k}"><span class="pt"></span>${ESTADOS[k]}</span><small>${EXPLICA_ST[k]}</small></span></label>`).join("")}</div>
     ${vacio ? `<div class="aviso chico"><span class="ic">!</span><span>Este edificio no tiene cantidades cargadas. Si lo confirma, use «Cargar pedido» para completar lo que necesita.</span></div>` : ""}
+    ${x.especiales.length ? `<label class="chk"><input type="checkbox" id="estEsp" checked> Si pasa a «Sin pedido», borrar también ${x.especiales.length === 1 ? "el pedido especial" : "los " + x.especiales.length + " pedidos especiales"} (${x.especiales.map(z => esc(z.nombre)).join(", ")})</label>` : ""}
     <div class="campo2"><label for="estMot">Motivo (obligatorio)</label><input id="estMot" type="text" placeholder="Ej.: licencia médica del encargado; se pidió por teléfono"></div>
     <p class="ayuda" id="estErr" hidden></p>
     <button class="btn lleno grande ancho" type="button" data-adm="estok">Guardar el cambio</button>
@@ -1468,6 +1469,39 @@ document.addEventListener("input", ev => {
   if (ev.target.id === "cgBus") { const q = norm(ev.target.value).trim(); document.querySelectorAll("#cgLista .cgfila").forEach(f => f.hidden = !!q && !f.dataset.n.includes(q)); }
   else if (ev.target.dataset && ev.target.dataset.q) ev.target.value = ev.target.value.replace(/\D/g, "").slice(0, 5);
 });
+// Borrar pedidos especiales (Administración): se quitan del pedido del edificio y se olvida la decisión tomada.
+// Si se había incorporado al catálogo, el artículo queda en el catálogo (la decisión de sumarlo no depende de este pedido).
+async function olvidarEspeciales(lista, mot) {
+  for (const z of lista) {
+    if (window.ETAPA2_DB && ADM.dec[z.id]) await decidirEsp(z.id, null);
+    SB.rpc("registrar", { p_accion: "especial_borrado", p_clave: z.id.split("|")[0], p_motivo: mot, p_detalle: { nombre: z.nombre, cantidad: z.cantidad } }).then(() => {}, () => {});
+  }
+}
+document.addEventListener("click", async ev => {
+  const b = ev.target.closest("[data-adm]"); if (!b) return;
+  if (b.dataset.adm === "espborrar") {
+    const z = buscarEsp(b.dataset.id); if (!z) return;
+    abrirModal(`<h2>¿Borrar «${esc(z.s.nombre)}»?</h2>
+      <p>Se quita del pedido de <b>${esc(z.x.ed.codigo)} ${esc(z.x.ed.direccion)}</b> (${fmt.format(z.s.cantidad)} pedidos${z.s.motivo ? ", motivo: «" + esc(z.s.motivo) + "»" : ""}). Deja de aparecer en el consolidado y en las cotizaciones.</p>
+      ${z.s.dec && z.s.dec.perm ? `<p class="ayuda">El artículo ${esc(z.s.dec.codigo)} que se incorporó al catálogo <b>queda en el catálogo</b>.</p>` : ""}
+      <div class="campo2"><label for="ebMot">Motivo (queda en el registro)</label><input id="ebMot" type="text" autocomplete="off" placeholder="Ej.: el edificio no lo necesita; pedido duplicado"></div>
+      <p class="ayuda" id="ebErr" hidden></p>
+      <button class="btn peligro grande ancho" type="button" data-adm="espborrarok" data-id="${esc(z.s.id)}">Sí, borrar</button>
+      <button class="btn sec ancho" type="button" data-acc="cerrar">No, volver</button>`);
+    document.getElementById("ebMot").focus();
+  }
+  if (b.dataset.adm === "espborrarok") {
+    const z = buscarEsp(b.dataset.id); if (!z) { cerrarModal(); return; }
+    const mot = document.getElementById("ebMot").value.trim(), err = document.getElementById("ebErr");
+    if (!mot) { err.hidden = false; err.textContent = "Escriba el motivo."; document.getElementById("ebMot").focus(); return; }
+    const cod = z.x.ed.codigo, actuales = (cod === YO.edificio ? E.especiales : (PEDIDOS_DB[cod] || {}).especiales) || [];
+    const quedan = actuales.filter((e, i) => i !== z.s.n - 1);
+    b.disabled = true;
+    if (!(await guardarPedidoAdm(cod, { especiales: quedan, motivo_adm: mot }))) { b.disabled = false; return; }
+    await olvidarEspeciales([z.s], mot);
+    cerrarModal(); repintar(); toast("Pedido especial borrado.");
+  }
+});
 // Guarda en la base un cambio de la Administración sobre el pedido de un edificio (queda en el registro con su motivo).
 async function guardarPedidoAdm(cod, cambios) {
   const fila = Object.assign({ periodo_id: PERIODO.id, edificio: cod }, cambios);
@@ -1487,8 +1521,13 @@ document.addEventListener("click", ev => {
     if (!mot) { err.hidden = false; err.textContent = "Escriba el motivo del cambio."; document.getElementById("estMot").focus(); return; }
     const x = datosEdificios().find(z => z.ed.codigo === cod);
     if (st === x.st) { cerrarModal(); toast("Sin cambios."); return; }
+    const chk = document.getElementById("estEsp"), borraEsp = st === "sin_pedido" && chk && chk.checked && x.especiales.length;
     b.disabled = true;
-    guardarPedidoAdm(cod, { estado: st, motivo_adm: mot }).then(ok => { if (!ok) { b.disabled = false; return; } cerrarModal(); pintarTablero(); toast("Estado cambiado a «" + ESTADOS[st] + "»."); });
+    guardarPedidoAdm(cod, borraEsp ? { estado: st, especiales: [], motivo_adm: mot } : { estado: st, motivo_adm: mot }).then(async ok => {
+      if (!ok) { b.disabled = false; return; }
+      if (borraEsp) await olvidarEspeciales(x.especiales, mot);
+      cerrarModal(); vista(); toast("Estado cambiado a «" + ESTADOS[st] + "»" + (borraEsp ? " y se borraron los pedidos especiales." : "."));
+    });
     return;
   }
   if (a === "cargaok") {
@@ -1501,12 +1540,13 @@ document.addEventListener("click", ev => {
     return;
   }
 });
-const ACCIONES = { pedido_estado: "Cambio de estado", pedido_administracion: "Cambio de la Administración", clave_restablecida: "Clave restablecida", clave_cambiada: "Cambió su clave", planilla_catalogo: "Planilla de productos", planilla_edificios: "Planilla de edificios", planilla_personas: "Planilla de encargados", efectuado_deshecho: "Pedido EFECTUADO deshecho", periodo_reabierto: "Período reabierto", periodo_cerrado: "Período cerrado", periodo_nuevo: "Período nuevo", insert: "Alta", update: "Cambio", delete: "Baja" };
+const ACCIONES = { pedido_estado: "Cambio de estado", pedido_administracion: "Cambio de la Administración", clave_restablecida: "Clave restablecida", clave_cambiada: "Cambió su clave", planilla_catalogo: "Planilla de productos", planilla_edificios: "Planilla de edificios", planilla_personas: "Planilla de encargados", efectuado_deshecho: "Pedido EFECTUADO deshecho", especial_borrado: "Pedido especial borrado", periodo_reabierto: "Período reabierto", periodo_cerrado: "Período cerrado", periodo_nuevo: "Período nuevo", insert: "Alta", update: "Cambio", delete: "Baja" };
 const TABLAS = { edificios: "Edificio", articulos: "Producto", personas: "Persona", periodos: "Período", pedidos: "Pedido", especiales_dec: "Pedido especial", cotizaciones: "Cotización", efectuados: "Pedido EFECTUADO" };
 function textoRegistro(l) {
   const d = l.detalle || {};
   if (l.accion === "pedido_estado" || l.accion === "pedido_administracion") return (d.estado_antes ? ESTADOS[d.estado_antes] + " → " : "") + (ESTADOS[d.estado] || d.estado || "") + (d.renglones != null ? " · " + d.renglones + " renglones" : "");
   if (l.tabla === "especiales_dec" && l.accion !== "delete") return d.res ? (d.res === "no" ? "Rechazado" : d.perm ? "Aprobado · al catálogo " + (d.codigo || "") : "Aprobado · solo esta vez") : Object.keys(d).join(", ");
+  if (l.accion === "especial_borrado") return (d.nombre || "") + (d.cantidad != null ? " × " + d.cantidad : "");
   if (l.tabla === "cotizaciones" && l.accion === "insert") return d.proveedor || "";
   if (l.tabla === "efectuados" && l.accion === "insert") return d.edificios + " edificios · " + d.renglones + " artículos";
   if (l.accion === "update") return Object.keys(d).join(", ");
