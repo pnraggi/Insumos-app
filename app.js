@@ -232,6 +232,7 @@ function vista() {
   let h = (location.hash || "").slice(1);
   const adm = ES_ADMIN;
   document.documentElement.classList.toggle("sin-menu", !adm);
+  document.documentElement.classList.toggle("vista-pedido", !adm || h === "pedido");
   if (!adm) { // el encargado solo tiene su pedido: cualquier otra dirección vuelve al pedido
     if (h) history.replaceState(null, "", location.pathname + location.search);
     return pintarEncargado();

@@ -14,7 +14,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Insumos">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=IBM+Plex+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Lexend:wght@400;600;700&family=IBM+Plex+Mono:wght@500&display=swap">
 <style>body{margin:0;padding:0}[hidden]{display:none!important}</style>
 <style>
 /* Layout: una columna para el encargado (celular); la oficina usa ancho completo con tablas desplazables. */
@@ -85,6 +85,37 @@ button { cursor: pointer; }
 .demo a[aria-current="page"] { background: var(--demo-ink); color: var(--demo-bg); }
 /* Encargados (y la pantalla de ingreso) no ven el menú de la administración */
 .sin-menu .demo { display: none; }
+
+/* Pantalla de pedido (encargados y «Pedido de la oficina»): letra Lexend, más grande y alto contraste, para leer sin lentes. */
+.vista-pedido { --font-ui: "Lexend", "Atkinson Hyperlegible", "Segoe UI", Roboto, Arial, sans-serif; --ink: #000; --muted: #1f2622; --line: #5d6b64; --bg: #eef1ef; --accent: #00573c; --accent-ink: #fff;
+  --p-borde: #7d8a83; --p-cargado: #fff6c7; --p-off-bg: #d7ddd9; --p-off-ink: #6b7570; }
+@media (prefers-color-scheme: dark) { .vista-pedido:not([data-theme="light"]) { --ink: #fff; --muted: #dce4e0; --line: #8a9a92; --bg: #0d1310; --accent: #3fc495; --accent-ink: #04120c; --p-borde: #6f8078; --p-cargado: #3a3410; --p-off-bg: #2a332f; --p-off-ink: #7f8c86; } }
+.vista-pedido[data-theme="dark"] { --ink: #fff; --muted: #dce4e0; --line: #8a9a92; --bg: #0d1310; --accent: #3fc495; --accent-ink: #04120c; --p-borde: #6f8078; --p-cargado: #3a3410; --p-off-bg: #2a332f; --p-off-ink: #7f8c86; }
+.vista-pedido body { letter-spacing: .01em; }
+.vista-pedido .cab h1 { font-size: 26px; }
+.vista-pedido .cab .per { font-size: 19px; }
+.vista-pedido .cab .fechas, .vista-pedido .cab .usuario, .vista-pedido .sync { font-size: 17px; }
+.vista-pedido .card { border-width: 3px; border-color: var(--p-borde); }
+.vista-pedido .card.cargado { border-color: var(--accent); background: var(--p-cargado); }
+.vista-pedido .card h3 { font-size: 22px; font-weight: 600; }
+.vista-pedido .card .det { font-size: 17px; }
+.vista-pedido .opc { font-size: 20px; font-weight: 600; }
+.vista-pedido .ant { font-size: 17px; }
+.vista-pedido .fila { flex-wrap: nowrap; }
+.vista-pedido .fila .izq { flex: 1 1 0; }
+.vista-pedido .stepper button { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-size: 32px; }
+.vista-pedido .stepper button:disabled { opacity: 1; background: var(--p-off-bg); border-color: var(--p-off-bg); color: var(--p-off-ink); }
+.vista-pedido .stepper input { font-size: 26px; border: 3px solid var(--line); }
+.vista-pedido .stepper small { font-size: 15px; }
+.vista-pedido .chip { font-size: 17px; border-width: 3px; border-color: var(--line); }
+.vista-pedido .buscar input { font-size: 20px; border-width: 3px; border-color: var(--line); }
+.vista-pedido .globo { font-size: 18px; }
+.vista-pedido .btn { font-size: 20px; }
+.vista-pedido .btn.grande { font-size: 23px; }
+.vista-pedido .ayuda { font-size: 17px; }
+.vista-pedido .lnk-txt { font-size: 18px; color: var(--ink); }
+.vista-pedido .caja label { font-size: 18px; }
+.vista-pedido .caja h2 { font-size: 22px; }
 /* En pantallas anchas (PC) la barra de la Administración queda fija arriba al bajar; lo demás que queda fijo se acomoda debajo. */
 @media (min-width: 700px) { .demo { position: sticky; top: 0; z-index: 20; box-shadow: 0 2px 6px rgba(0,0,0,.18); } }
 .sin-menu body::before { background: var(--surface); }
