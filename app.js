@@ -259,6 +259,10 @@ async function refrescarPedidos() {
 }
 if (ES_ADMIN) setInterval(() => { const h = (location.hash || "").slice(1); if ((h === "tablero" || h === "consolidado") && document.visibilityState === "visible") refrescarPedidos().then(c => { if (c && !document.querySelector("#capaModal .modal")) vista(); }); }, 60000);
 { const q = document.getElementById("quienSoy"); if (q) q.textContent = YO.nombre; }
+// Alto de la barra de la Administración cuando queda fija arriba (PC), para que lo demás que queda fijo se ubique debajo.
+function medirMenu() { const d = document.querySelector(".demo"), fija = d && getComputedStyle(d).position === "sticky" && d.offsetHeight; document.documentElement.style.setProperty("--alto-menu", (fija ? d.offsetHeight : 0) + "px"); }
+medirMenu(); window.addEventListener("resize", medirMenu);
+if (window.ResizeObserver && document.querySelector(".demo")) new ResizeObserver(medirMenu).observe(document.querySelector(".demo"));
 
 function cabecera() {
   const ed = EDIFICIOS.find(e => e.codigo === YO.edificio) || { direccion: "Edificio " + YO.edificio };

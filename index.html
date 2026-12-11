@@ -85,13 +85,15 @@ button { cursor: pointer; }
 .demo a[aria-current="page"] { background: var(--demo-ink); color: var(--demo-bg); }
 /* Encargados (y la pantalla de ingreso) no ven el menú de la administración */
 .sin-menu .demo { display: none; }
+/* En pantallas anchas (PC) la barra de la Administración queda fija arriba al bajar; lo demás que queda fijo se acomoda debajo. */
+@media (min-width: 700px) { .demo { position: sticky; top: 0; z-index: 20; box-shadow: 0 2px 6px rgba(0,0,0,.18); } }
 .sin-menu body::before { background: var(--surface); }
 .demo .salir-adm { font-weight: 700; }
 .lnk-txt { background: none; border: 0; color: var(--muted); text-decoration: underline; font-size: 16px; min-height: 44px; padding: 0; align-self: center; cursor: pointer; }
 .login .cambio { background: none; border: 0; color: var(--muted); text-decoration: underline; font-size: 16px; min-height: 44px; padding: 0; align-self: center; }
 
 /* Encabezado del encargado */
-.cab { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--surface); border-bottom: 1px solid var(--line); }
+.cab { position: sticky; top: calc(var(--alto-menu, 0px) + env(safe-area-inset-top, 0px)); z-index: 5; background: var(--surface); border-bottom: 1px solid var(--line); }
 .cab .in { display: flex; gap: 12px; align-items: flex-start; padding-block: 10px; }
 .cab h1 { font-size: 24px; margin: 0; line-height: 1.15; }
 .cab .per { font-size: 17px; font-weight: 700; color: var(--accent); }
@@ -105,7 +107,7 @@ button { cursor: pointer; }
 
 .stack { display: flex; flex-direction: column; gap: 12px; padding-block: 14px; }
 /* Pedido del encargado: encabezado, "repetir", buscador y categorías quedan fijos; solo la lista se desplaza */
-.fijo { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); }
+.fijo { position: sticky; top: calc(var(--alto-menu, 0px) + env(safe-area-inset-top, 0px)); z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); }
 .fijo .cab { position: static; }
 .fijo .tope { padding-block: 10px; gap: 10px; }
 
