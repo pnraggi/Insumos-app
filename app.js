@@ -588,7 +588,7 @@ function pintarTablero() {
           <td>${cuando}${nota}</td>
           <td>${x.ed.encargados.map(esc).join("<br>")}</td>
           <td class="n">${ren || "—"}</td>
-          <td class="acc">${ren ? `<button class="lnk" type="button" data-ver="${esc(x.ed.codigo)}">${abiertos.has(x.ed.codigo) ? "Ocultar" : "Ver pedido"}</button>` : ""}<button class="lnk" type="button" data-adm="estabrir" data-id="${esc(x.ed.codigo)}">Cambiar estado</button><button class="lnk" type="button" data-adm="cargaabrir" data-id="${esc(x.ed.codigo)}">Cargar pedido</button></td></tr>
+          <td class="acc">${ren ? `<button class="lnk" type="button" data-ver="${esc(x.ed.codigo)}">${abiertos.has(x.ed.codigo) ? "Ocultar" : "Ver pedido"}</button>` : ""}<button class="lnk" type="button" data-adm="estabrir" data-id="${esc(x.ed.codigo)}">Cambiar estado</button><button class="lnk" type="button" data-adm="cargaabrir" data-id="${esc(x.ed.codigo)}">Cargar pedido</button>${ren || x.st !== "sin_iniciar" ? `<button class="lnk borrar" type="button" data-adm="blqabrir" data-id="${esc(x.ed.codigo)}">Blanquear</button>` : ""}</td></tr>
           <tr class="detalle" data-det="${esc(x.ed.codigo)}" ${abiertos.has(x.ed.codigo) ? "" : "hidden"}><td colspan="6">${detalleEdificio(x)}</td></tr>`;
       }).join("") : '<tr><td colspan="6">No hay edificios en ese estado.</td></tr>'}</tbody></table></div>
     ${registroTablero()}
@@ -1502,6 +1502,33 @@ document.addEventListener("click", async ev => {
     cerrarModal(); repintar(); toast("Pedido especial borrado.");
   }
 });
+// Blanquear el pedido de un edificio (Administración): vuelve a cero y a «Sin iniciar». Doble control: casilla + motivo.
+document.addEventListener("click", async ev => {
+  const b = ev.target.closest("[data-adm]"); if (!b) return;
+  if (b.dataset.adm === "blqabrir") {
+    const x = datosEdificios().find(z => z.ed.codigo === b.dataset.id); if (!x) return;
+    const ren = Object.keys(x.cant).length, ne = x.especiales.length;
+    abrirModal(`<h2>Blanquear el pedido · ${esc(x.ed.codigo)} ${esc(x.ed.direccion)}</h2>
+      <p>El pedido vuelve a cero: se borran <b>${ren} ${ren === 1 ? "artículo" : "artículos"}</b>${ne ? ` y <b>${ne} ${ne === 1 ? "pedido especial" : "pedidos especiales"}</b> (${x.especiales.map(z => esc(z.nombre)).join(", ")})` : ""}, y el estado pasa de <span class="pill st-${x.st}"><span class="pt"></span>${ESTADOS[x.st]}</span> a <span class="pill st-sin_iniciar"><span class="pt"></span>Sin iniciar</span>.</p>
+      <p class="ayuda">${PERIODO_ABIERTO ? "El encargado puede volver a cargarlo mientras el período esté abierto." : "El período no está abierto: el encargado no puede volver a cargarlo (la Administración sí, con «Cargar pedido»)."} Las observaciones no se borran.</p>
+      <label class="chk"><input type="checkbox" id="blqSi"> Entiendo que se borra todo el pedido de este edificio y que no se puede deshacer.</label>
+      <div class="campo2"><label for="blqMot">Motivo (queda en el registro)</label><input id="blqMot" type="text" autocomplete="off" placeholder="Ej.: el encargado cargó todo mal y lo rehace"></div>
+      <p class="ayuda" id="blqErr" hidden></p>
+      <button class="btn sec grande ancho" type="button" data-acc="cerrar">No, dejar como está</button>
+      <button class="btn peligro ancho" type="button" data-adm="blqok" data-id="${esc(x.ed.codigo)}" disabled>Sí, blanquear el pedido</button>`);
+  }
+  if (b.dataset.adm === "blqok") {
+    const cod = b.dataset.id, x = datosEdificios().find(z => z.ed.codigo === cod); if (!x) return;
+    const mot = document.getElementById("blqMot").value.trim(), err = document.getElementById("blqErr");
+    if (!document.getElementById("blqSi").checked) { err.hidden = false; err.textContent = "Marque la casilla para confirmar."; return; }
+    if (!mot) { err.hidden = false; err.textContent = "Escriba el motivo."; document.getElementById("blqMot").focus(); return; }
+    b.disabled = true;
+    if (!(await guardarPedidoAdm(cod, { estado: "sin_iniciar", cant: {}, especiales: [], motivo_adm: mot }))) { b.disabled = false; return; }
+    if (x.especiales.length) await olvidarEspeciales(x.especiales, mot);
+    abiertos.delete(cod); cerrarModal(); vista(); toast("Pedido de " + cod + " blanqueado: quedó en cero y «Sin iniciar».");
+  }
+});
+document.addEventListener("change", ev => { if (ev.target.id === "blqSi") { const k = document.querySelector('[data-adm="blqok"]'); if (k) k.disabled = !ev.target.checked; } });
 // Guarda en la base un cambio de la Administración sobre el pedido de un edificio (queda en el registro con su motivo).
 async function guardarPedidoAdm(cod, cambios) {
   const fila = Object.assign({ periodo_id: PERIODO.id, edificio: cod }, cambios);
